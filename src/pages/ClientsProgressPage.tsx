@@ -9,6 +9,7 @@ import {
   Trash2,
   ExternalLink,
   Eye,
+  Link2,
   X,
 } from 'lucide-react';
 import type {
@@ -16,6 +17,8 @@ import type {
   Booking,
   Client,
   EditingStage,
+  LeadSource,
+  StudioSettings,
   WhatsAppPayload,
 } from '../types';
 import {
@@ -26,11 +29,14 @@ import {
   getStatusBadgeClass,
   getTodayISO,
 } from '../utils/formatters';
+import { generateClientPortalUrl } from '../utils/portalHelper';
 
 interface ClientsProgressPageProps {
   clients: Client[];
   bookings: Booking[];
   billingDocs: BillingDoc[];
+  studioSettings: StudioSettings;
+  workspaceId?: string;
   onSaveClient: (client: Client, isNew: boolean) => void;
   onDeleteClient: (id: string) => void;
   onUpdateBookingProgress: (bookingId: string, stage: EditingStage, gdriveLink: string) => void;
@@ -45,10 +51,22 @@ const STAGES: EditingStage[] = [
   'Selesai & Link G-Drive Terkirim',
 ];
 
+const LEAD_SOURCES: LeadSource[] = [
+  'Instagram Ads',
+  'Instagram Organik',
+  'TikTok',
+  'WO Rekanan',
+  'Referral Client',
+  'Google / Website',
+  'Lainnya',
+];
+
 export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
   clients,
   bookings,
   billingDocs,
+  studioSettings,
+  workspaceId,
   onSaveClient,
   onDeleteClient,
   onUpdateBookingProgress,
@@ -57,6 +75,7 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
   const [subTab, setSubTab] = useState<'pipeline' | 'crm'>('pipeline');
   const [search, setSearch] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedPortalId, setCopiedPortalId] = useState<string | null>(null);
 
   const [clientModal, setClientModal] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
@@ -67,6 +86,8 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
     instagram: '',
     address: '',
     notes: '',
+    leadSource: 'Instagram Organik',
+    referralPartner: '',
   });
 
   const openClientModal = (c?: Client) => {
@@ -78,10 +99,20 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
         instagram: c.instagram,
         address: c.address,
         notes: c.notes,
+        leadSource: c.leadSource || 'Instagram Organik',
+        referralPartner: c.referralPartner || '',
       });
     } else {
       setEditingClient(null);
-      setClientForm({ name: '', whatsapp: '', instagram: '', address: '', notes: '' });
+      setClientForm({
+        name: '',
+        whatsapp: '',
+        instagram: '',
+        address: '',
+        notes: '',
+        leadSource: 'Instagram Organik',
+        referralPartner: '',
+      });
     }
     setClientModal(true);
   };
@@ -123,6 +154,13 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
     setTimeout(() => setCopiedId(null), 1800);
   };
 
+  const handleCopyPortal = async (b: Booking) => {
+    const url = generateClientPortalUrl(b, billingDocs, studioSettings, workspaceId);
+    await navigator.clipboard.writeText(url);
+    setCopiedPortalId(b.id);
+    setTimeout(() => setCopiedPortalId(null), 2000);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -131,7 +169,7 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
             Data Client & Progres Pasca-Produksi
           </h2>
           <p className="text-xs text-[#64748B]">
-            Pantau pipeline editing file foto/video hingga pengiriman link Google Drive
+            Pantau pipeline editing foto/video, kirim link Google Drive & bagikan Portal Client
           </p>
         </div>
 
@@ -183,6 +221,7 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
           {filteredBookings.map((b) => {
             const stageIdx = Math.max(0, STAGES.indexOf(b.editingStage));
             const progressPct = Math.round(((stageIdx + 1) / STAGES.length) * 100);
+            const portalUrl = generateClientPortalUrl(b, billingDocs, studioSettings, workspaceId);
 
             return (
               <div
@@ -225,13 +264,40 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
                     </select>
 
                     <button
+                      onClick={() => handleCopyPortal(b)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#1B365D] text-[#1B365D] hover:bg-[#1B365D]/5 text-xs font-bold"
+                    >
+                      {copiedPortalId === b.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Portal Disalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Link Portal Client</span>
+                        </>
+                      )}
+                    </button>
+
+                    <a
+                      href={portalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2 rounded-xl border border-[#E2E8F0] text-[#1B365D] hover:bg-slate-50"
+                      title="Preview Halaman Portal Client"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+
+                    <button
                       onClick={() =>
                         onOpenWA({
                           clientName: b.clientName,
                           phone: b.whatsapp,
                           eventCategory: b.category,
                           eventDate: b.date,
-                          gdriveLink: b.gdriveLink || 'https://drive.google.com/...',
+                          gdriveLink: b.gdriveLink || portalUrl,
                         })
                       }
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
@@ -313,7 +379,7 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
               <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase text-[#64748B]">
                 <th className="py-3.5 px-4">Nama Client</th>
                 <th className="py-3.5 px-4">Kontak & Instagram</th>
-                <th className="py-3.5 px-4">Alamat</th>
+                <th className="py-3.5 px-4">Sumber Client</th>
                 <th className="py-3.5 px-4 text-right">Total Nilai Transaksi</th>
                 <th className="py-3.5 px-4 text-right">Aksi</th>
               </tr>
@@ -325,15 +391,20 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
                   <tr key={c.id} className="hover:bg-[#F8FAFC]">
                     <td className="py-3.5 px-4">
                       <p className="font-bold text-[#1E293B]">{c.name}</p>
-                      {c.notes && (
-                        <p className="text-xs text-[#64748B] truncate max-w-xs">{c.notes}</p>
-                      )}
+                      <p className="text-xs text-[#64748B] truncate max-w-xs">{c.address || c.notes}</p>
                     </td>
                     <td className="py-3.5 px-4 text-xs">
                       <p className="font-semibold text-[#334155] tabular-nums">{c.whatsapp}</p>
                       <p className="text-[#1B365D] font-medium">{c.instagram || '-'}</p>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-[#475569]">{c.address || '-'}</td>
+                    <td className="py-3.5 px-4 text-xs">
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[#334155] font-semibold">
+                        {c.leadSource || 'Lainnya'}
+                      </span>
+                      {c.referralPartner && (
+                        <p className="text-[11px] text-[#64748B] mt-0.5">{c.referralPartner}</p>
+                      )}
+                    </td>
                     <td className="py-3.5 px-4 text-right tabular-nums">
                       <p className="font-bold text-[#1B365D]">{formatRupiah(stat.totalValue)}</p>
                       <p className="text-[11px] text-[#64748B]">{stat.count} transaksi invoice</p>
@@ -431,6 +502,29 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
                 onChange={(e) => setClientForm({ ...clientForm, instagram: e.target.value })}
                 className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
               />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={clientForm.leadSource || 'Instagram Organik'}
+                  onChange={(e) =>
+                    setClientForm({ ...clientForm, leadSource: e.target.value as LeadSource })
+                  }
+                  className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-semibold"
+                >
+                  {LEAD_SOURCES.map((ls) => (
+                    <option key={ls} value={ls}>
+                      {ls}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  placeholder="Partner Referral (Opsional)"
+                  value={clientForm.referralPartner || ''}
+                  onChange={(e) =>
+                    setClientForm({ ...clientForm, referralPartner: e.target.value })
+                  }
+                  className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                />
+              </div>
               <input
                 placeholder="Alamat Domisili"
                 value={clientForm.address}

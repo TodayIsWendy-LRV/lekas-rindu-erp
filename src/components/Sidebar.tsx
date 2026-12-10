@@ -8,13 +8,17 @@ import {
   Camera,
   Package,
   Calculator,
+  BarChart3,
   Settings,
   DatabaseBackup,
   Cloud,
+  Radio,
+  Download,
   X,
 } from 'lucide-react';
 import type { MenuTab } from '../types';
 import type { GoogleUser, SyncStatus } from '../utils/googleSync';
+import type { TeamSyncStatus } from '../utils/supabaseSync';
 
 interface SidebarProps {
   activeTab: MenuTab;
@@ -23,8 +27,13 @@ interface SidebarProps {
   onOpenSettings: () => void;
   onOpenBackup: () => void;
   onOpenSync: () => void;
+  onOpenTeamSync: () => void;
   googleUser: GoogleUser | null;
   syncStatus: SyncStatus;
+  teamSyncStatus: TeamSyncStatus;
+  onlineAdminsCount: number;
+  canInstallPwa: boolean;
+  onInstallPwa: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -38,6 +47,7 @@ const MENU_ITEMS: { id: MenuTab; label: string; icon: React.FC<{ className?: str
   { id: 'operations', label: 'Inventaris Gear & Cetak', icon: Camera },
   { id: 'packages', label: 'Katalog Paket & Add-On', icon: Package },
   { id: 'calculator', label: 'Kalkulator Bisnis', icon: Calculator },
+  { id: 'reports', label: 'Laporan, Pajak & Referral', icon: BarChart3 },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -47,8 +57,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSettings,
   onOpenBackup,
   onOpenSync,
+  onOpenTeamSync,
   googleUser,
   syncStatus,
+  teamSyncStatus,
+  onlineAdminsCount,
+  canInstallPwa,
+  onInstallPwa,
   mobileOpen,
   onCloseMobile,
 }) => {
@@ -112,6 +127,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       <div className="p-3 border-t border-[#E2E8F0] space-y-1.5 bg-[#F8FAFC]">
+        {canInstallPwa && (
+          <button
+            onClick={() => {
+              onInstallPwa();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-[#1B365D] text-white hover:bg-[#132744] shadow-sm transition-all"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Install Aplikasi (PWA)</span>
+          </button>
+        )}
+
+        <button
+          onClick={() => {
+            onOpenTeamSync();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-white border border-[#E2E8F0] text-[#1B365D] hover:border-[#1B365D] shadow-sm transition-all"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Radio
+              className={`w-4 h-4 shrink-0 ${
+                teamSyncStatus === 'live' ? 'text-emerald-600 animate-pulse' : 'text-[#64748B]'
+              }`}
+            />
+            <span className="truncate">
+              {teamSyncStatus === 'live'
+                ? `Tim Live (${onlineAdminsCount})`
+                : 'Multi-Admin Real-Time'}
+            </span>
+          </div>
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              teamSyncStatus === 'live'
+                ? 'bg-emerald-500'
+                : teamSyncStatus === 'error'
+                ? 'bg-rose-500'
+                : 'bg-slate-300'
+            }`}
+          />
+        </button>
+
         <button
           onClick={() => {
             onOpenSync();

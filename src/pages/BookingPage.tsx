@@ -12,14 +12,19 @@ import {
   ChevronRight,
   MapPin,
   Clock,
+  Link2,
+  Check,
   X,
 } from 'lucide-react';
 import type {
+  BillingDoc,
   Booking,
   Client,
   EventCategory,
   Freelancer,
+  LeadSource,
   PackageItem,
+  StudioSettings,
   WhatsAppPayload,
 } from '../types';
 import {
@@ -28,9 +33,13 @@ import {
   generateId,
   getTodayISO,
 } from '../utils/formatters';
+import { generateClientPortalUrl } from '../utils/portalHelper';
 
 interface BookingPageProps {
   bookings: Booking[];
+  billingDocs: BillingDoc[];
+  studioSettings: StudioSettings;
+  workspaceId?: string;
   packages: PackageItem[];
   freelancers: Freelancer[];
   clients: Client[];
@@ -50,8 +59,21 @@ const CATEGORIES: EventCategory[] = [
   'Family',
 ];
 
+const LEAD_SOURCES: LeadSource[] = [
+  'Instagram Ads',
+  'Instagram Organik',
+  'TikTok',
+  'WO Rekanan',
+  'Referral Client',
+  'Google / Website',
+  'Lainnya',
+];
+
 export const BookingPage: React.FC<BookingPageProps> = ({
   bookings,
+  billingDocs,
+  studioSettings,
+  workspaceId,
   packages,
   freelancers,
   clients,
@@ -64,6 +86,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const [viewMode, setViewMode] = useState<'calendar' | 'table'>('calendar');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Semua');
+  const [copiedPortalId, setCopiedPortalId] = useState<string | null>(null);
 
   const [calYear, setCalYear] = useState(2026);
   const [calMonth, setCalMonth] = useState(11);
@@ -85,6 +108,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     crewIds: [],
     editingStage: 'Menunggu Pemotretan',
     gdriveLink: '',
+    leadSource: 'Instagram Organik',
+    referralPartner: '',
+    referralCommission: 0,
+    referralPaid: false,
   });
 
   React.useEffect(() => {
@@ -112,6 +139,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       crewIds: [],
       editingStage: 'Menunggu Pemotretan',
       gdriveLink: '',
+      leadSource: 'Instagram Organik',
+      referralPartner: '',
+      referralCommission: 0,
+      referralPaid: false,
     });
     setModalOpen(true);
   };
@@ -133,6 +164,10 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       crewIds: b.crewIds || [],
       editingStage: b.editingStage,
       gdriveLink: b.gdriveLink,
+      leadSource: b.leadSource || 'Instagram Organik',
+      referralPartner: b.referralPartner || '',
+      referralCommission: b.referralCommission || 0,
+      referralPaid: Boolean(b.referralPaid),
     });
     setModalOpen(true);
   };
@@ -200,6 +235,13 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     }));
   };
 
+  const handleCopyPortal = async (b: Booking) => {
+    const url = generateClientPortalUrl(b, billingDocs, studioSettings, workspaceId);
+    await navigator.clipboard.writeText(url);
+    setCopiedPortalId(b.id);
+    setTimeout(() => setCopiedPortalId(null), 2000);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -208,7 +250,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
             Booking & Kalender Jadwal
           </h2>
           <p className="text-xs text-[#64748B]">
-            Kelola agenda pemotretan lengkap dengan deteksi bentrok jadwal otomatis
+            Kelola agenda pemotretan lengkap dengan deteksi bentrok jadwal & sumber client
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -359,11 +401,11 @@ export const BookingPage: React.FC<BookingPageProps> = ({
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-sm overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[820px]">
+          <table className="w-full text-left border-collapse min-w-[880px]">
             <thead>
               <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
                 <th className="py-3.5 px-4">Tanggal & Jam</th>
-                <th className="py-3.5 px-4">Client & Kategori</th>
+                <th className="py-3.5 px-4">Client & Sumber</th>
                 <th className="py-3.5 px-4">Paket & Lokasi</th>
                 <th className="py-3.5 px-4">Kru Bertugas</th>
                 <th className="py-3.5 px-4 text-right">Aksi</th>
@@ -386,9 +428,16 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     </td>
                     <td className="py-3.5 px-4">
                       <p className="font-bold text-[#1E293B]">{b.clientName}</p>
-                      <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-slate-100 text-[#334155] text-[11px] font-semibold">
-                        {b.category}
-                      </span>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[#334155] text-[10px] font-semibold">
+                          {b.category}
+                        </span>
+                        {b.leadSource && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#1B365D]/10 text-[#1B365D] text-[10px] font-semibold">
+                            {b.leadSource}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 max-w-xs">
                       <p className="font-semibold text-[#334155] truncate">{b.packageName}</p>
@@ -414,6 +463,17 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => handleCopyPortal(b)}
+                          className="p-2 rounded-lg bg-[#1B365D]/10 text-[#1B365D] hover:bg-[#1B365D]/20"
+                          title="Salin Link Portal Client"
+                        >
+                          {copiedPortalId === b.id ? (
+                            <Check className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <Link2 className="w-4 h-4" />
+                          )}
+                        </button>
                         <button
                           onClick={() =>
                             onOpenWA({
@@ -637,6 +697,53 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                       </option>
                     ))}
                 </select>
+              </div>
+
+              {/* Sumber Client & Komisi Referral */}
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Sumber Client
+                  </label>
+                  <select
+                    value={form.leadSource || 'Instagram Organik'}
+                    onChange={(e) =>
+                      setForm({ ...form, leadSource: e.target.value as LeadSource })
+                    }
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    {LEAD_SOURCES.map((ls) => (
+                      <option key={ls} value={ls}>
+                        {ls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Nama WO / Pemberi Referral
+                  </label>
+                  <input
+                    placeholder="Opsional (mis: WO Anggun)"
+                    value={form.referralPartner || ''}
+                    onChange={(e) => setForm({ ...form, referralPartner: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Komisi Referral (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form.referralCommission || 0}
+                    onChange={(e) =>
+                      setForm({ ...form, referralCommission: Number(e.target.value) || 0 })
+                    }
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
               </div>
 
               <div>

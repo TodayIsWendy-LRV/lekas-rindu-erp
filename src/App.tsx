@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Menu, Camera, Cloud } from 'lucide-react';
+import { Menu, Camera, Cloud, Radio } from 'lucide-react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppData,
   BillingDoc,
@@ -34,11 +35,21 @@ import {
   uploadSyncDataToDrive,
 } from './utils/googleSync';
 import type { GoogleUser, SyncStatus } from './utils/googleSync';
+import {
+  createSupabaseClientSafe,
+  fetchWorkspaceData,
+  getSavedSupabaseConfig,
+  pushWorkspaceData,
+  saveSupabaseConfig,
+  subscribeWorkspaceRealtime,
+} from './utils/supabaseSync';
+import type { SupabaseConfig, TeamSyncStatus } from './utils/supabaseSync';
 import { Sidebar } from './components/Sidebar';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { DocumentPrintModal } from './components/DocumentPrintModal';
 import { StudioSettingsModal } from './components/StudioSettingsModal';
 import { GoogleSyncModal } from './components/GoogleSyncModal';
+import { TeamSyncModal } from './components/TeamSyncModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { BookingPage } from './pages/BookingPage';
 import { BillingPage } from './pages/BillingPage';
@@ -47,6 +58,13 @@ import { ClientsProgressPage } from './pages/ClientsProgressPage';
 import { OperationsPage } from './pages/OperationsPage';
 import { PackagesPage } from './pages/PackagesPage';
 import { CalculatorPage } from './pages/CalculatorPage';
+import { ReportsAnalyticsPage } from './pages/ReportsAnalyticsPage';
+import { ClientPortalPage } from './pages/ClientPortalPage';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 const STORAGE_KEY = 'lekas_rindu_erp_v1';
 const USER_STORAGE_KEY = 'lekas_rindu_google_user';
@@ -72,6 +90,22 @@ function loadSavedGoogleUser(): GoogleUser | null {
 }
 
 export default function App() {
+  // Deteksi apakah URL dibuka sebagai Portal Client (?portal=... atau ?p=...)
+  const urlParams = new URLSearchParams(window.location.search);
+  const portalId = urlParams.get('portal');
+  const portalWs = urlParams.get('ws');
+  const encodedPortal = urlParams.get('p');
+
+  if (portalId || encodedPortal) {
+    return (
+      <ClientPortalPage
+        portalId={portalId}
+        workspaceId={portalWs}
+        encodedData={encodedPortal}
+      />
+    );
+  }
+
   const [data, setData] = useState<AppData>(loadInitialData);
   const [activeTab, setActiveTab] = useState<MenuTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -80,7 +114,30 @@ export default function App() {
   const [printDoc, setPrintDoc] = useState<BillingDoc | null>(null);
   const [settingsModalMode, setSettingsModalMode] = useState<'settings' | 'backup' | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
 
+  // PWA Install Prompt
+  const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<BeforeInstallPromptEvent | null>(
+    null
+  );
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPwaPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!deferredPwaPrompt) return;
+    await deferredPwaPrompt.prompt();
+    await deferredPwaPrompt.userChoice;
+    setDeferredPwaPrompt(null);
+  };
+
+  // Google Drive Cloud Sync State
   const [googleClientId, setGoogleClientId] = useState<string>(getSavedGoogleClientId);
   const hasEnvClientId = Boolean(
     import.meta.env.VITE_GOOGLE_CLIENT_ID &&
@@ -98,6 +155,16 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const skipNextAutoUpload = useRef(false);
 
+  // Supabase Multi-Admin Real-Time State
+  const [sbConfig, setSbConfig] = useState<SupabaseConfig>(getSavedSupabaseConfig);
+  const [teamSyncStatus, setTeamSyncStatus] = useState<TeamSyncStatus>('disconnected');
+  const [onlineAdmins, setOnlineAdmins] = useState<string[]>([]);
+  const [lastUpdatedBy, setLastUpdatedBy] = useState<string | null>(null);
+  const [teamSyncError, setTeamSyncError] = useState<string | null>(null);
+  const sbClientRef = useRef<SupabaseClient | null>(null);
+  const unsubTeamRef = useRef<(() => void) | null>(null);
+  const skipNextTeamPush = useRef(false);
+
   const [triggerBookingModal, setTriggerBookingModal] = useState(false);
   const [triggerQuoModal, setTriggerQuoModal] = useState(false);
   const [triggerExpenseModal, setTriggerExpenseModal] = useState<'expense' | 'fee' | null>(null);
@@ -110,6 +177,130 @@ export default function App() {
     }
   }, [data]);
 
+  // Auto-connect Supabase jika sudah tersimpan URL & Anon Key
+  useEffect(() => {
+    if (sbConfig.url && sbConfig.anonKey && teamSyncStatus === 'disconnected') {
+      void connectSupabaseTeam(sbConfig, true);
+    }
+    return () => {
+      unsubTeamRef.current?.();
+    };
+  }, []);
+
+  const connectSupabaseTeam = async (cfg: SupabaseConfig, silentOnInit = false) => {
+    try {
+      setTeamSyncStatus('connecting');
+      setTeamSyncError(null);
+      saveSupabaseConfig(cfg);
+      setSbConfig(cfg);
+
+      unsubTeamRef.current?.();
+      const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+      sbClientRef.current = client;
+
+      const remote = await fetchWorkspaceData(client, cfg.workspaceId);
+      if (remote?.data?.studioSettings) {
+        if (silentOnInit) {
+          skipNextTeamPush.current = true;
+          setData({ ...DEFAULT_APP_DATA, ...remote.data });
+          setLastUpdatedBy(remote.updatedBy || null);
+        } else {
+          const loadRemote = window.confirm(
+            `Workspace "${cfg.workspaceId}" sudah memiliki data di Supabase (update terakhir oleh ${
+              remote.updatedBy || 'Admin'
+            }).\n\nKlik OK untuk MUAT data Tim dari Supabase.\nKlik Cancel untuk KIRIM data lokal ini ke Tim.`
+          );
+          if (loadRemote) {
+            skipNextTeamPush.current = true;
+            setData({ ...DEFAULT_APP_DATA, ...remote.data });
+            setLastUpdatedBy(remote.updatedBy || null);
+          } else {
+            await pushWorkspaceData(client, cfg.workspaceId, data, cfg.adminName);
+            setLastUpdatedBy(cfg.adminName);
+          }
+        }
+      } else {
+        await pushWorkspaceData(client, cfg.workspaceId, data, cfg.adminName);
+        setLastUpdatedBy(cfg.adminName);
+      }
+
+      unsubTeamRef.current = subscribeWorkspaceRealtime(
+        client,
+        cfg.workspaceId,
+        cfg.adminName,
+        (remoteData, updatedBy) => {
+          skipNextTeamPush.current = true;
+          setData({ ...DEFAULT_APP_DATA, ...remoteData });
+          setLastUpdatedBy(updatedBy);
+        },
+        (admins) => setOnlineAdmins(admins)
+      );
+
+      setTeamSyncStatus('live');
+    } catch (err) {
+      setTeamSyncStatus('error');
+      setTeamSyncError(err instanceof Error ? err.message : 'Gagal terhubung ke Supabase.');
+    }
+  };
+
+  const handlePullSupabase = async () => {
+    if (!sbClientRef.current) return;
+    try {
+      const remote = await fetchWorkspaceData(sbClientRef.current, sbConfig.workspaceId);
+      if (remote?.data?.studioSettings) {
+        skipNextTeamPush.current = true;
+        setData({ ...DEFAULT_APP_DATA, ...remote.data });
+        setLastUpdatedBy(remote.updatedBy || null);
+        alert('Data terbaru tim berhasil ditarik!');
+      }
+    } catch (err) {
+      setTeamSyncError(err instanceof Error ? err.message : 'Gagal menarik data.');
+    }
+  };
+
+  const handlePushSupabase = async () => {
+    if (!sbClientRef.current) return;
+    try {
+      await pushWorkspaceData(sbClientRef.current, sbConfig.workspaceId, data, sbConfig.adminName);
+      setLastUpdatedBy(sbConfig.adminName);
+      alert('Data berhasil dikirim ke seluruh tim!');
+    } catch (err) {
+      setTeamSyncError(err instanceof Error ? err.message : 'Gagal mengirim data.');
+    }
+  };
+
+  const handleDisconnectSupabase = () => {
+    unsubTeamRef.current?.();
+    unsubTeamRef.current = null;
+    sbClientRef.current = null;
+    setTeamSyncStatus('disconnected');
+    setOnlineAdmins([]);
+    localStorage.removeItem('lekas_rindu_sb_url');
+    localStorage.removeItem('lekas_rindu_sb_key');
+    setSbConfig((prev) => ({ ...prev, url: '', anonKey: '' }));
+  };
+
+  // Auto-push perubahan ke Supabase Real-Time (debounce 1.2 detik)
+  useEffect(() => {
+    if (teamSyncStatus !== 'live' || !sbClientRef.current) return;
+    if (skipNextTeamPush.current) {
+      skipNextTeamPush.current = false;
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (!sbClientRef.current) return;
+      pushWorkspaceData(sbClientRef.current, sbConfig.workspaceId, data, sbConfig.adminName)
+        .then(() => setLastUpdatedBy(sbConfig.adminName))
+        .catch((err) => {
+          setTeamSyncError(err instanceof Error ? err.message : 'Gagal sync otomatis ke tim.');
+        });
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [data, teamSyncStatus, sbConfig.workspaceId, sbConfig.adminName]);
+
+  // Auto-sync ke Google Drive
   useEffect(() => {
     if (!accessToken || !googleUser) return;
     if (skipNextAutoUpload.current) {
@@ -305,6 +496,8 @@ export default function App() {
             instagram: '',
             address: booking.location,
             notes: `Auto-terdaftar dari Booking ${booking.category}`,
+            leadSource: booking.leadSource || 'Instagram Organik',
+            referralPartner: booking.referralPartner || '',
             createdAt: getTodayISO(),
           },
         ];
@@ -317,6 +510,15 @@ export default function App() {
     setData((prev) => ({
       ...prev,
       bookings: prev.bookings.filter((b) => b.id !== id),
+    }));
+  };
+
+  const handleToggleReferralPaid = (bookingId: string) => {
+    setData((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) =>
+        b.id === bookingId ? { ...b, referralPaid: !b.referralPaid } : b
+      ),
     }));
   };
 
@@ -534,8 +736,13 @@ export default function App() {
           onOpenSettings={() => setSettingsModalMode('settings')}
           onOpenBackup={() => setSettingsModalMode('backup')}
           onOpenSync={() => setSyncModalOpen(true)}
+          onOpenTeamSync={() => setTeamModalOpen(true)}
           googleUser={googleUser}
           syncStatus={syncStatus}
+          teamSyncStatus={teamSyncStatus}
+          onlineAdminsCount={onlineAdmins.length}
+          canInstallPwa={Boolean(deferredPwaPrompt)}
+          onInstallPwa={handleInstallPwa}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
@@ -549,7 +756,16 @@ export default function App() {
               {data.studioSettings.name}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setTeamModalOpen(true)}
+              className={`p-2 rounded-lg border border-[#E2E8F0] ${
+                teamSyncStatus === 'live' ? 'text-emerald-600' : 'text-[#64748B]'
+              }`}
+              aria-label="Tim Real-Time"
+            >
+              <Radio className="w-5 h-5" />
+            </button>
             <button
               onClick={() => setSyncModalOpen(true)}
               className="p-2 rounded-lg border border-[#E2E8F0] text-[#1B365D]"
@@ -581,6 +797,9 @@ export default function App() {
             {activeTab === 'booking' && (
               <BookingPage
                 bookings={data.bookings}
+                billingDocs={data.billingDocs}
+                studioSettings={data.studioSettings}
+                workspaceId={sbConfig.workspaceId}
                 packages={data.packages}
                 freelancers={data.freelancers}
                 clients={data.clients}
@@ -630,6 +849,8 @@ export default function App() {
                 clients={data.clients}
                 bookings={data.bookings}
                 billingDocs={data.billingDocs}
+                studioSettings={data.studioSettings}
+                workspaceId={sbConfig.workspaceId}
                 onSaveClient={handleSaveClient}
                 onDeleteClient={handleDeleteClient}
                 onUpdateBookingProgress={handleUpdateBookingProgress}
@@ -662,6 +883,13 @@ export default function App() {
                 packages={data.packages}
                 freelancers={data.freelancers}
                 onCreateQuotationFromSim={handleCreateQuotationFromSim}
+              />
+            )}
+
+            {activeTab === 'reports' && (
+              <ReportsAnalyticsPage
+                data={data}
+                onToggleReferralPaid={handleToggleReferralPaid}
               />
             )}
           </div>
@@ -724,6 +952,20 @@ export default function App() {
         onPullFromDrive={handlePullFromDrive}
         onPushToDrive={handlePushToDrive}
         onDisconnect={handleDisconnectGoogle}
+      />
+
+      <TeamSyncModal
+        open={teamModalOpen}
+        onClose={() => setTeamModalOpen(false)}
+        config={sbConfig}
+        status={teamSyncStatus}
+        onlineAdmins={onlineAdmins}
+        lastUpdatedBy={lastUpdatedBy}
+        errorMsg={teamSyncError}
+        onConnect={(cfg) => connectSupabaseTeam(cfg, false)}
+        onPull={handlePullSupabase}
+        onPush={handlePushSupabase}
+        onDisconnect={handleDisconnectSupabase}
       />
     </div>
   );

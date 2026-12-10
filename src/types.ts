@@ -6,7 +6,8 @@ export type MenuTab =
   | 'clients'
   | 'operations'
   | 'packages'
-  | 'calculator';
+  | 'calculator'
+  | 'reports';
 
 export type EventCategory =
   | 'Wedding'
@@ -15,6 +16,15 @@ export type EventCategory =
   | 'Wisuda'
   | 'Commercial'
   | 'Family';
+
+export type LeadSource =
+  | 'Instagram Ads'
+  | 'Instagram Organik'
+  | 'TikTok'
+  | 'WO Rekanan'
+  | 'Referral Client'
+  | 'Google / Website'
+  | 'Lainnya';
 
 export type DocStatus =
   | 'Draft'
@@ -59,6 +69,8 @@ export interface Client {
   instagram: string;
   address: string;
   notes: string;
+  leadSource?: LeadSource;
+  referralPartner?: string;
   createdAt: string;
 }
 
@@ -91,6 +103,10 @@ export interface Booking {
   crewIds: string[];
   editingStage: EditingStage;
   gdriveLink: string;
+  leadSource?: LeadSource;
+  referralPartner?: string;
+  referralCommission?: number;
+  referralPaid?: boolean;
   createdAt: string;
 }
 
@@ -221,4 +237,30 @@ export interface WhatsAppPayload {
   paidAmount?: number;
   remainingAmount?: number;
   gdriveLink?: string;
+}
+
+export interface ClientPortalSnapshot {
+  studioName: string;
+  studioTagline: string;
+  studioWhatsapp: string;
+  studioAddress: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  termsAndConditions: string;
+  clientName: string;
+  category: EventCategory;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  packageName: string;
+  editingStage: EditingStage;
+  gdriveLink: string;
+  docNumber?: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  paymentStatus?: string;
+  payments: PaymentRecord[];
 }
