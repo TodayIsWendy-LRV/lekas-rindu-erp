@@ -1,0 +1,846 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  Search,
+  Printer,
+  ArrowRightCircle,
+  CreditCard,
+  MessageCircle,
+  Edit2,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  BillingDoc,
+  Booking,
+  Client,
+  DocStatus,
+  EventCategory,
+  LineItem,
+  PackageItem,
+  PaymentRecord,
+  WhatsAppPayload,
+} from '../types';
+import {
+  calculateDocTotals,
+  formatDateID,
+  formatRupiah,
+  generateId,
+  generateNextDocNumber,
+  getStatusBadgeClass,
+  getTodayISO,
+} from '../utils/formatters';
+
+interface BillingPageProps {
+  docs: BillingDoc[];
+  packages: PackageItem[];
+  bookings: Booking[];
+  clients: Client[];
+  onSaveDoc: (doc: BillingDoc, isNew: boolean) => void;
+  onDeleteDoc: (id: string) => void;
+  onConvertToInvoice: (quo: BillingDoc) => void;
+  onPreviewPrint: (doc: BillingDoc) => void;
+  onOpenWA: (payload: WhatsAppPayload) => void;
+  triggerNewQuo?: boolean;
+  onConsumeTrigger?: () => void;
+}
+
+export const BillingPage: React.FC<BillingPageProps> = ({
+  docs,
+  packages,
+  bookings,
+  clients,
+  onSaveDoc,
+  onDeleteDoc,
+  onConvertToInvoice,
+  onPreviewPrint,
+  onOpenWA,
+  triggerNewQuo,
+  onConsumeTrigger,
+}) => {
+  const [tab, setTab] = useState<'Semua' | 'Quotation' | 'Invoice'>('Semua');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('Semua');
+
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [editingDoc, setEditingDoc] = useState<BillingDoc | null>(null);
+  const [docForm, setDocForm] = useState<Omit<BillingDoc, 'id'>>({
+    docNumber: '',
+    type: 'Quotation',
+    clientId: '',
+    clientName: '',
+    clientWhatsapp: '',
+    bookingId: '',
+    eventCategory: 'Wedding',
+    eventDate: getTodayISO(),
+    issueDate: getTodayISO(),
+    dueDate: getTodayISO(),
+    items: [{ id: generateId('it'), description: '', qty: 1, price: 0 }],
+    discount: 0,
+    status: 'Draft',
+    payments: [],
+    notes: '',
+  });
+
+  const [payModalDocId, setPayModalDocId] = useState<string | null>(null);
+  const [payForm, setPayForm] = useState({
+    label: 'DP 1 / Booking Fee',
+    amount: 0,
+    date: getTodayISO(),
+    method: 'Transfer BCA',
+    notes: '',
+  });
+
+  React.useEffect(() => {
+    if (triggerNewQuo) {
+      openCreateModal('Quotation');
+      onConsumeTrigger?.();
+    }
+  }, [triggerNewQuo]);
+
+  const openCreateModal = (type: 'Quotation' | 'Invoice') => {
+    setEditingDoc(null);
+    setDocForm({
+      docNumber: generateNextDocNumber(docs, type),
+      type,
+      clientId: '',
+      clientName: '',
+      clientWhatsapp: '',
+      bookingId: '',
+      eventCategory: 'Wedding',
+      eventDate: getTodayISO(),
+      issueDate: getTodayISO(),
+      dueDate: getTodayISO(),
+      items: [{ id: generateId('it'), description: '', qty: 1, price: 0 }],
+      discount: 0,
+      status: type === 'Quotation' ? 'Draft' : 'Belum Dibayar',
+      payments: [],
+      notes: '',
+    });
+    setDocModalOpen(true);
+  };
+
+  const openEditModal = (doc: BillingDoc) => {
+    setEditingDoc(doc);
+    setDocForm({ ...doc });
+    setDocModalOpen(true);
+  };
+
+  const filteredDocs = useMemo(() => {
+    return docs
+      .filter((d) => {
+        const matchTab = tab === 'Semua' || d.type === tab;
+        const matchStatus = statusFilter === 'Semua' || d.status === statusFilter;
+        const q = search.toLowerCase();
+        const matchQ =
+          !q ||
+          d.docNumber.toLowerCase().includes(q) ||
+          d.clientName.toLowerCase().includes(q);
+        return matchTab && matchStatus && matchQ;
+      })
+      .sort((a, b) => b.issueDate.localeCompare(a.issueDate));
+  }, [docs, tab, statusFilter, search]);
+
+  const handleSelectBooking = (bookingId: string) => {
+    const b = bookings.find((bk) => bk.id === bookingId);
+    if (!b) return;
+    const pkg = packages.find((p) => p.id === b.packageId);
+    const items: LineItem[] = pkg
+      ? [{ id: generateId('it'), description: pkg.name, qty: 1, price: pkg.price }]
+      : docForm.items;
+    setDocForm((prev) => ({
+      ...prev,
+      bookingId: b.id,
+      clientId: b.clientId,
+      clientName: b.clientName,
+      clientWhatsapp: b.whatsapp,
+      eventCategory: b.category,
+      eventDate: b.date,
+      items,
+    }));
+  };
+
+  const handleAddPackageItem = (pkgId: string) => {
+    const pkg = packages.find((p) => p.id === pkgId);
+    if (!pkg) return;
+    setDocForm((prev) => ({
+      ...prev,
+      items: [
+        ...prev.items.filter((i) => i.description.trim() !== ''),
+        { id: generateId('it'), description: pkg.name, qty: 1, price: pkg.price },
+      ],
+    }));
+  };
+
+  const handleSaveDocSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedItems = docForm.items.filter((i) => i.description.trim() !== '');
+    const payload: BillingDoc = {
+      id: editingDoc ? editingDoc.id : generateId('doc'),
+      ...docForm,
+      items: cleanedItems.length > 0 ? cleanedItems : docForm.items,
+    };
+    onSaveDoc(payload, !editingDoc);
+    setDocModalOpen(false);
+  };
+
+  const payModalDoc = docs.find((d) => d.id === payModalDocId) || null;
+
+  const handleAddPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payModalDoc || payForm.amount <= 0) return;
+
+    const newPayment: PaymentRecord = {
+      id: generateId('pay'),
+      ...payForm,
+    };
+    const updatedPayments = [...payModalDoc.payments, newPayment];
+    const updatedDoc: BillingDoc = { ...payModalDoc, payments: updatedPayments };
+    const { remaining, paid } = calculateDocTotals(updatedDoc);
+
+    let nextStatus: DocStatus = updatedDoc.status;
+    if (remaining === 0) nextStatus = 'Lunas';
+    else if (paid > 0) nextStatus = 'DP Masuk';
+
+    onSaveDoc({ ...updatedDoc, status: nextStatus }, false);
+    setPayForm({
+      label: remaining > 0 ? 'Pelunasan' : 'Termin Tambahan',
+      amount: remaining,
+      date: getTodayISO(),
+      method: 'Transfer BCA',
+      notes: '',
+    });
+  };
+
+  const handleRemovePayment = (paymentId: string) => {
+    if (!payModalDoc) return;
+    const updatedPayments = payModalDoc.payments.filter((p) => p.id !== paymentId);
+    const updatedDoc: BillingDoc = { ...payModalDoc, payments: updatedPayments };
+    const { remaining, paid } = calculateDocTotals(updatedDoc);
+
+    const nextStatus: DocStatus =
+      remaining === 0 ? 'Lunas' : paid > 0 ? 'DP Masuk' : 'Belum Dibayar';
+    onSaveDoc({ ...updatedDoc, status: nextStatus }, false);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-extrabold text-[#1B365D]">
+            Quotation & Invoice Otomatis
+          </h2>
+          <p className="text-xs text-[#64748B]">
+            Buat penawaran, konversi satu klik ke invoice, catat termin DP & cetak PDF A4
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => openCreateModal('Quotation')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#1B365D] text-[#1B365D] hover:bg-[#1B365D]/5 text-xs font-bold"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Buat Quotation</span>
+          </button>
+          <button
+            onClick={() => openCreateModal('Invoice')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B365D] hover:bg-[#132744] text-white text-xs font-bold shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Buat Invoice</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-1">
+          {(['Semua', 'Quotation', 'Invoice'] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                tab === t ? 'bg-[#1B365D] text-white' : 'text-[#64748B] hover:text-[#1B365D]'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5 flex-1 md:max-w-lg">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              placeholder="Cari nomor dokumen atau nama client..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E2E8F0] text-xs"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-semibold text-[#334155]"
+          >
+            <option value="Semua">Semua Status</option>
+            <option value="Draft">Draft</option>
+            <option value="Disetujui">Disetujui</option>
+            <option value="Belum Dibayar">Belum Dibayar</option>
+            <option value="DP Masuk">DP Masuk</option>
+            <option value="Lunas">Lunas</option>
+            <option value="Jatuh Tempo">Jatuh Tempo</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-sm overflow-x-auto">
+        <table className="w-full text-left border-collapse min-w-[920px]">
+          <thead>
+            <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+              <th className="py-3.5 px-4">No. Dokumen</th>
+              <th className="py-3.5 px-4">Client & Acara</th>
+              <th className="py-3.5 px-4 text-right">Total Tagihan</th>
+              <th className="py-3.5 px-4 text-right">Dibayar / Sisa</th>
+              <th className="py-3.5 px-4">Status</th>
+              <th className="py-3.5 px-4 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E2E8F0] text-sm">
+            {filteredDocs.map((doc) => {
+              const { total, paid, remaining } = calculateDocTotals(doc);
+              return (
+                <tr key={doc.id} className="hover:bg-[#F8FAFC]">
+                  <td className="py-3.5 px-4">
+                    <span className="font-extrabold text-[#1B365D] tabular-nums">
+                      {doc.docNumber}
+                    </span>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      {doc.type} • Terbit {formatDateID(doc.issueDate)}
+                    </p>
+                  </td>
+                  <td className="py-3.5 px-4">
+                    <p className="font-bold text-[#1E293B]">{doc.clientName}</p>
+                    <p className="text-xs text-[#64748B]">
+                      {doc.eventCategory} • {formatDateID(doc.eventDate)}
+                    </p>
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-bold text-[#1E293B] tabular-nums">
+                    {formatRupiah(total)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right tabular-nums">
+                    {doc.type === 'Invoice' ? (
+                      <div>
+                        <p className="text-xs font-bold text-emerald-700">
+                          Masuk: {formatRupiah(paid)}
+                        </p>
+                        <p className="text-xs font-semibold text-[#B91C1C]">
+                          Sisa: {formatRupiah(remaining)}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[#64748B]">Penawaran</span>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4">
+                    <span
+                      className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadgeClass(
+                        doc.status
+                      )}`}
+                    >
+                      {doc.status}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      {doc.type === 'Quotation' && !doc.convertedToInvId && (
+                        <button
+                          onClick={() => onConvertToInvoice(doc)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B365D] text-white text-[11px] font-bold hover:bg-[#132744]"
+                          title="Konversi ke Invoice Resmi"
+                        >
+                          <ArrowRightCircle className="w-3.5 h-3.5" />
+                          <span>Konversi ke Invoice</span>
+                        </button>
+                      )}
+                      {doc.type === 'Invoice' && (
+                        <button
+                          onClick={() => {
+                            setPayModalDocId(doc.id);
+                            setPayForm({
+                              label: remaining > 0 ? 'Termin / Pelunasan' : 'Pembayaran',
+                              amount: remaining,
+                              date: getTodayISO(),
+                              method: 'Transfer BCA',
+                              notes: '',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold hover:bg-amber-100"
+                          title="Catat DP / Pelunasan"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>Termin</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onPreviewPrint(doc)}
+                        className="p-2 rounded-lg bg-slate-100 text-[#1B365D] hover:bg-slate-200"
+                        title="Pratinjau & Cetak PDF"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() =>
+                          onOpenWA({
+                            clientName: doc.clientName,
+                            phone: doc.clientWhatsapp,
+                            docNumber: doc.docNumber,
+                            eventCategory: doc.eventCategory,
+                            eventDate: doc.eventDate,
+                            totalAmount: total,
+                            paidAmount: paid,
+                            remainingAmount: remaining,
+                          })
+                        }
+                        className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        title="Kirim WA Template"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => openEditModal(doc)}
+                        className="p-2 rounded-lg bg-slate-100 text-[#334155] hover:bg-slate-200"
+                        title="Edit"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (window.confirm(`Hapus dokumen ${doc.docNumber}?`)) {
+                            onDeleteDoc(doc.id);
+                          }
+                        }}
+                        className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        title="Hapus"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {docModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
+              <h3 className="font-bold text-base">
+                {editingDoc ? `Edit ${docForm.docNumber}` : `Buat ${docForm.type} Baru`}
+              </h3>
+              <button onClick={() => setDocModalOpen(false)} className="p-1 rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDocSubmit} className="p-6 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">
+                    No. Dokumen
+                  </label>
+                  <input
+                    required
+                    value={docForm.docNumber}
+                    onChange={(e) => setDocForm({ ...docForm, docNumber: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">
+                    Tarik dari Booking (Opsional)
+                  </label>
+                  <select
+                    value={docForm.bookingId || ''}
+                    onChange={(e) => handleSelectBooking(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Pilih Jadwal Booking --</option>
+                    {bookings.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.clientName} ({formatDateID(b.date)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Status</label>
+                  <select
+                    value={docForm.status}
+                    onChange={(e) => setDocForm({ ...docForm, status: e.target.value as DocStatus })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  >
+                    <option value="Draft">Draft</option>
+                    <option value="Disetujui">Disetujui</option>
+                    <option value="Belum Dibayar">Belum Dibayar</option>
+                    <option value="DP Masuk">DP Masuk</option>
+                    <option value="Lunas">Lunas</option>
+                    <option value="Jatuh Tempo">Jatuh Tempo</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Nama Client *</label>
+                  <input
+                    required
+                    list="client-suggestions"
+                    value={docForm.clientName}
+                    onChange={(e) => {
+                      const found = clients.find((c) => c.name === e.target.value);
+                      setDocForm({
+                        ...docForm,
+                        clientName: e.target.value,
+                        clientId: found?.id || docForm.clientId,
+                        clientWhatsapp: found?.whatsapp || docForm.clientWhatsapp,
+                      });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  />
+                  <datalist id="client-suggestions">
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.name} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">No. WhatsApp</label>
+                  <input
+                    value={docForm.clientWhatsapp}
+                    onChange={(e) => setDocForm({ ...docForm, clientWhatsapp: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Kategori</label>
+                  <select
+                    value={docForm.eventCategory}
+                    onChange={(e) =>
+                      setDocForm({ ...docForm, eventCategory: e.target.value as EventCategory })
+                    }
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  >
+                    {['Wedding', 'Prewedding', 'Engagement', 'Wisuda', 'Commercial', 'Family'].map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Tanggal Acara</label>
+                  <input
+                    type="date"
+                    value={docForm.eventDate}
+                    onChange={(e) => setDocForm({ ...docForm, eventDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Tanggal Terbit</label>
+                  <input
+                    type="date"
+                    value={docForm.issueDate}
+                    onChange={(e) => setDocForm({ ...docForm, issueDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Jatuh Tempo</label>
+                  <input
+                    type="date"
+                    value={docForm.dueDate}
+                    onChange={(e) => setDocForm({ ...docForm, dueDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#1B365D]">
+                    Rincian Paket & Add-On
+                  </label>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) handleAddPackageItem(e.target.value);
+                    }}
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1B365D]"
+                  >
+                    <option value="">+ Tambah dari Katalog Paket...</option>
+                    {packages.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{p.type}] {p.name} — {formatRupiah(p.price)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {docForm.items.map((item, idx) => (
+                  <div key={item.id} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      placeholder="Deskripsi layanan / add-on"
+                      value={item.description}
+                      onChange={(e) => {
+                        const next = [...docForm.items];
+                        next[idx] = { ...item, description: e.target.value };
+                        setDocForm({ ...docForm, items: next });
+                      }}
+                      className="col-span-6 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={item.qty}
+                      onChange={(e) => {
+                        const next = [...docForm.items];
+                        next[idx] = { ...item, qty: Number(e.target.value) || 1 };
+                        setDocForm({ ...docForm, items: next });
+                      }}
+                      className="col-span-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-center tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={item.price}
+                      onChange={(e) => {
+                        const next = [...docForm.items];
+                        next[idx] = { ...item, price: Number(e.target.value) || 0 };
+                        setDocForm({ ...docForm, items: next });
+                      }}
+                      className="col-span-3 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-right tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDocForm({
+                          ...docForm,
+                          items: docForm.items.filter((i) => i.id !== item.id),
+                        })
+                      }
+                      className="col-span-1 text-rose-600 hover:text-rose-800 flex justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDocForm({
+                      ...docForm,
+                      items: [
+                        ...docForm.items,
+                        { id: generateId('it'), description: '', qty: 1, price: 0 },
+                      ],
+                    })
+                  }
+                  className="text-xs font-bold text-[#1B365D] hover:underline"
+                >
+                  + Tambah Baris Manual
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">
+                    Diskon (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={docForm.discount}
+                    onChange={(e) =>
+                      setDocForm({ ...docForm, discount: Number(e.target.value) || 0 })
+                    }
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm tabular-nums"
+                  />
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#1B365D]/5 border border-[#1B365D]/20 text-right">
+                  <p className="text-xs text-[#64748B]">Total Akhir</p>
+                  <p className="text-xl font-extrabold text-[#1B365D] tabular-nums">
+                    {formatRupiah(
+                      Math.max(
+                        0,
+                        docForm.items.reduce((s, i) => s + i.qty * i.price, 0) -
+                          (docForm.discount || 0)
+                      )
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">Catatan</label>
+                <input
+                  value={docForm.notes}
+                  onChange={(e) => setDocForm({ ...docForm, notes: e.target.value })}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDocModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
+                >
+                  Simpan Dokumen
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {payModalDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">Manajemen Termin — {payModalDoc.docNumber}</h3>
+                <p className="text-xs text-slate-200">{payModalDoc.clientName}</p>
+              </div>
+              <button onClick={() => setPayModalDocId(null)} className="p-1 rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {(() => {
+                const { total, paid, remaining } = calculateDocTotals(payModalDoc);
+                return (
+                  <div className="grid grid-cols-3 gap-2 text-center p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Total</p>
+                      <p className="text-xs font-extrabold text-[#1E293B] tabular-nums">
+                        {formatRupiah(total)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Sudah Masuk</p>
+                      <p className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                        {formatRupiah(paid)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Sisa Tagihan</p>
+                      <p className="text-xs font-extrabold text-[#B91C1C] tabular-nums">
+                        {formatRupiah(remaining)}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="space-y-2 max-h-40 overflow-y-auto">
+                <p className="text-xs font-bold text-[#334155]">Riwayat Pembayaran</p>
+                {payModalDoc.payments.length === 0 ? (
+                  <p className="text-xs text-[#64748B]">Belum ada pembayaran tercatat.</p>
+                ) : (
+                  payModalDoc.payments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between p-2.5 rounded-lg border border-[#E2E8F0] text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-[#1E293B]">{p.label}</p>
+                        <p className="text-[#64748B]">
+                          {formatDateID(p.date)} • {p.method}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-emerald-700 tabular-nums">
+                          {formatRupiah(p.amount)}
+                        </span>
+                        <button
+                          onClick={() => handleRemovePayment(p.id)}
+                          className="text-rose-600 hover:text-rose-800"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form onSubmit={handleAddPayment} className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                <p className="text-xs font-bold text-[#1B365D]">Catat Pembayaran Baru</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    required
+                    placeholder="Keterangan (mis: DP 1 / Pelunasan)"
+                    value={payForm.label}
+                    onChange={(e) => setPayForm({ ...payForm, label: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    placeholder="Nominal (Rp)"
+                    value={payForm.amount}
+                    onChange={(e) =>
+                      setPayForm({ ...payForm, amount: Number(e.target.value) || 0 })
+                    }
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs tabular-nums"
+                  />
+                  <input
+                    required
+                    type="date"
+                    value={payForm.date}
+                    onChange={(e) => setPayForm({ ...payForm, date: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={payForm.method}
+                    onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  >
+                    <option value="Transfer BCA">Transfer BCA</option>
+                    <option value="Transfer Mandiri">Transfer Mandiri</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="Cash">Cash</option>
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
+                >
+                  + Simpan Pembayaran Termin
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

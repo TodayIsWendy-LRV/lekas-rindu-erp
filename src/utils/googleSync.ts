@@ -1,0 +1,194 @@
+import type { AppData } from '../types';
+
+export interface GoogleUser {
+  name: string;
+  email: string;
+  picture?: string;
+}
+
+export type SyncStatus = 'disconnected' | 'syncing' | 'synced' | 'expired' | 'error';
+
+export interface CloudSyncPayload {
+  updatedAt: string;
+  deviceLabel?: string;
+  data: AppData;
+}
+
+interface TokenClientResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        oauth2: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            prompt?: string;
+            callback: (resp: TokenClientResponse) => void;
+            error_callback?: (err: { type?: string; message?: string }) => void;
+          }) => {
+            requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+          };
+          revoke: (token: string, done?: () => void) => void;
+        };
+      };
+    };
+  }
+}
+
+const SYNC_FILE_NAME = 'lekas-rindu-erp-sync.json';
+const SCOPES =
+  'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
+
+async function extractGoogleError(res: Response, fallback: string): Promise<string> {
+  try {
+    const errJson = await res.json();
+    const msg = errJson?.error?.message;
+    if (msg) return `${fallback} (${res.status}: ${msg})`;
+  } catch {
+    // ignore parse error
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
+export function getSavedGoogleClientId(): string {
+  const fromEnv = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  if (fromEnv && !String(fromEnv).includes('ISI_DENGAN')) return String(fromEnv).trim();
+  return localStorage.getItem('lekas_rindu_google_client_id') || '';
+}
+
+export function saveGoogleClientId(clientId: string) {
+  localStorage.setItem('lekas_rindu_google_client_id', clientId.trim());
+}
+
+export function requestGoogleAccessToken(
+  clientId: string,
+  promptMode: '' | 'consent' | 'select_account' = 'select_account'
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!window.google?.accounts?.oauth2) {
+      reject(
+        new Error(
+          'Script Google Identity Services belum termuat. Pastikan koneksi internet aktif lalu refresh halaman.'
+        )
+      );
+      return;
+    }
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: SCOPES,
+      prompt: promptMode,
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) {
+          reject(new Error(resp.error_description || resp.error || 'Login Google dibatalkan.'));
+        } else {
+          resolve(resp.access_token);
+        }
+      },
+      error_callback: (err) => {
+        reject(new Error(err.message || err.type || 'Popup login Google ditutup atau diblokir.'));
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: promptMode });
+  });
+}
+
+export async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleUser> {
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(await extractGoogleError(res, 'Gagal mengambil profil akun Google'));
+  }
+  return res.json();
+}
+
+export async function findSyncFileInDrive(
+  accessToken: string
+): Promise<{ id: string; modifiedTime?: string } | null> {
+  const query = encodeURIComponent(`name='${SYNC_FILE_NAME}' and trashed=false`);
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (!res.ok) {
+    throw new Error(await extractGoogleError(res, 'Gagal memeriksa file di Google Drive'));
+  }
+  const json = await res.json();
+  return json.files && json.files.length > 0 ? json.files[0] : null;
+}
+
+export async function downloadSyncDataFromDrive(
+  accessToken: string,
+  fileId: string
+): Promise<CloudSyncPayload> {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (!res.ok) {
+    throw new Error(await extractGoogleError(res, 'Gagal mengunduh data dari Google Drive'));
+  }
+  return res.json();
+}
+
+export async function uploadSyncDataToDrive(
+  accessToken: string,
+  payload: CloudSyncPayload,
+  existingFileId?: string | null
+): Promise<string> {
+  const jsonString = JSON.stringify(payload);
+
+  if (existingFileId) {
+    const res = await fetch(
+      `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=media`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: jsonString,
+      }
+    );
+    if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+    if (!res.ok) {
+      throw new Error(await extractGoogleError(res, 'Gagal memperbarui data di Google Drive'));
+    }
+    const updated = await res.json();
+    return updated.id || existingFileId;
+  }
+
+  const metadata = {
+    name: SYNC_FILE_NAME,
+    parents: ['appDataFolder'],
+    mimeType: 'application/json',
+  };
+
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', new Blob([jsonString], { type: 'application/json' }));
+
+  const res = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: form,
+    }
+  );
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (!res.ok) {
+    throw new Error(await extractGoogleError(res, 'Gagal membuat file sinkronisasi baru di Google Drive'));
+  }
+  const created = await res.json();
+  return created.id;
+}

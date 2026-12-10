@@ -1,0 +1,730 @@
+import { useEffect, useRef, useState } from 'react';
+import { Menu, Camera, Cloud } from 'lucide-react';
+import type {
+  AppData,
+  BillingDoc,
+  Booking,
+  Client,
+  DocStatus,
+  EditingStage,
+  Expense,
+  FreelanceFee,
+  Freelancer,
+  GearItem,
+  LineItem,
+  MenuTab,
+  PackageItem,
+  PrintOrder,
+  StudioSettings,
+  WhatsAppPayload,
+} from './types';
+import { DEFAULT_APP_DATA } from './data/mockData';
+import {
+  generateId,
+  generateNextDocNumber,
+  getTodayISO,
+} from './utils/formatters';
+import {
+  downloadSyncDataFromDrive,
+  fetchGoogleUserInfo,
+  findSyncFileInDrive,
+  getSavedGoogleClientId,
+  requestGoogleAccessToken,
+  saveGoogleClientId,
+  uploadSyncDataToDrive,
+} from './utils/googleSync';
+import type { GoogleUser, SyncStatus } from './utils/googleSync';
+import { Sidebar } from './components/Sidebar';
+import { WhatsAppModal } from './components/WhatsAppModal';
+import { DocumentPrintModal } from './components/DocumentPrintModal';
+import { StudioSettingsModal } from './components/StudioSettingsModal';
+import { GoogleSyncModal } from './components/GoogleSyncModal';
+import { DashboardPage } from './pages/DashboardPage';
+import { BookingPage } from './pages/BookingPage';
+import { BillingPage } from './pages/BillingPage';
+import { ExpensesPage } from './pages/ExpensesPage';
+import { ClientsProgressPage } from './pages/ClientsProgressPage';
+import { OperationsPage } from './pages/OperationsPage';
+import { PackagesPage } from './pages/PackagesPage';
+import { CalculatorPage } from './pages/CalculatorPage';
+
+const STORAGE_KEY = 'lekas_rindu_erp_v1';
+const USER_STORAGE_KEY = 'lekas_rindu_google_user';
+
+function loadInitialData(): AppData {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_APP_DATA;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_APP_DATA, ...parsed };
+  } catch {
+    return DEFAULT_APP_DATA;
+  }
+}
+
+function loadSavedGoogleUser(): GoogleUser | null {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const [data, setData] = useState<AppData>(loadInitialData);
+  const [activeTab, setActiveTab] = useState<MenuTab>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [waPayload, setWaPayload] = useState<WhatsAppPayload | null>(null);
+  const [printDoc, setPrintDoc] = useState<BillingDoc | null>(null);
+  const [settingsModalMode, setSettingsModalMode] = useState<'settings' | 'backup' | null>(null);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+
+  const [googleClientId, setGoogleClientId] = useState<string>(getSavedGoogleClientId);
+  const hasEnvClientId = Boolean(
+    import.meta.env.VITE_GOOGLE_CLIENT_ID &&
+      !String(import.meta.env.VITE_GOOGLE_CLIENT_ID).includes('ISI_DENGAN')
+  );
+  const [googleUser, setGoogleUser] = useState<GoogleUser | null>(loadSavedGoogleUser);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [driveFileId, setDriveFileId] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    loadSavedGoogleUser() ? 'expired' : 'disconnected'
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
+    localStorage.getItem('lekas_rindu_last_sync_at')
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const skipNextAutoUpload = useRef(false);
+
+  const [triggerBookingModal, setTriggerBookingModal] = useState(false);
+  const [triggerQuoModal, setTriggerQuoModal] = useState(false);
+  const [triggerExpenseModal, setTriggerExpenseModal] = useState<'expense' | 'fee' | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (err) {
+      console.error('Gagal menyimpan ke localStorage:', err);
+    }
+  }, [data]);
+
+  useEffect(() => {
+    if (!accessToken || !googleUser) return;
+    if (skipNextAutoUpload.current) {
+      skipNextAutoUpload.current = false;
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        setSyncStatus('syncing');
+        setSyncError(null);
+        const nowStr = new Date().toISOString();
+        const fileId = await uploadSyncDataToDrive(
+          accessToken,
+          { updatedAt: nowStr, data },
+          driveFileId
+        );
+        setDriveFileId(fileId);
+        const displayTime = new Date().toLocaleString('id-ID');
+        setLastSyncedAt(displayTime);
+        localStorage.setItem('lekas_rindu_last_sync_at', displayTime);
+        setSyncStatus('synced');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi';
+        if (msg === 'TOKEN_EXPIRED') {
+          setAccessToken(null);
+          setSyncStatus('expired');
+        } else {
+          setSyncStatus('error');
+          setSyncError(msg);
+        }
+      }
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [data, accessToken, googleUser, driveFileId]);
+
+  const handleConnectGoogle = async () => {
+    if (!googleClientId) {
+      setSyncError('Masukkan Google OAuth Client ID terlebih dahulu.');
+      return;
+    }
+    try {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      const token = await requestGoogleAccessToken(googleClientId, 'select_account');
+      const user = await fetchGoogleUserInfo(token);
+      setAccessToken(token);
+      setGoogleUser(user);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+
+      const existing = await findSyncFileInDrive(token);
+      if (existing) {
+        setDriveFileId(existing.id);
+        const pullConfirm = window.confirm(
+          `Ditemukan data tersimpan di Google Drive (${user.email}).\n\nKlik OK untuk MEMUAT data dari Google Drive ke perangkat ini.\nKlik Cancel untuk MENYIMPAN data perangkat ini ke Google Drive.`
+        );
+        if (pullConfirm) {
+          const remote = await downloadSyncDataFromDrive(token, existing.id);
+          if (remote?.data?.studioSettings) {
+            skipNextAutoUpload.current = true;
+            setData({ ...DEFAULT_APP_DATA, ...remote.data });
+          }
+        } else {
+          await uploadSyncDataToDrive(
+            token,
+            { updatedAt: new Date().toISOString(), data },
+            existing.id
+          );
+        }
+      } else {
+        const newId = await uploadSyncDataToDrive(
+          token,
+          { updatedAt: new Date().toISOString(), data },
+          null
+        );
+        setDriveFileId(newId);
+      }
+
+      const displayTime = new Date().toLocaleString('id-ID');
+      setLastSyncedAt(displayTime);
+      localStorage.setItem('lekas_rindu_last_sync_at', displayTime);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus(googleUser ? 'expired' : 'disconnected');
+      setSyncError(err instanceof Error ? err.message : 'Gagal login dengan Google.');
+    }
+  };
+
+  const handlePullFromDrive = async () => {
+    try {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      const token = accessToken || (await requestGoogleAccessToken(googleClientId, ''));
+      setAccessToken(token);
+      const file = await findSyncFileInDrive(token);
+      if (!file) {
+        setSyncError('Belum ada file sinkronisasi di Google Drive akun ini.');
+        setSyncStatus('synced');
+        return;
+      }
+      setDriveFileId(file.id);
+      const remote = await downloadSyncDataFromDrive(token, file.id);
+      if (remote?.data?.studioSettings) {
+        skipNextAutoUpload.current = true;
+        setData({ ...DEFAULT_APP_DATA, ...remote.data });
+        const displayTime = new Date().toLocaleString('id-ID');
+        setLastSyncedAt(displayTime);
+        localStorage.setItem('lekas_rindu_last_sync_at', displayTime);
+        setSyncStatus('synced');
+        alert('Data terbaru berhasil diambil dari Google Drive!');
+      }
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Gagal mengambil data.');
+    }
+  };
+
+  const handlePushToDrive = async () => {
+    try {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      const token = accessToken || (await requestGoogleAccessToken(googleClientId, ''));
+      setAccessToken(token);
+      const file = driveFileId ? { id: driveFileId } : await findSyncFileInDrive(token);
+      const id = await uploadSyncDataToDrive(
+        token,
+        { updatedAt: new Date().toISOString(), data },
+        file?.id || null
+      );
+      setDriveFileId(id);
+      const displayTime = new Date().toLocaleString('id-ID');
+      setLastSyncedAt(displayTime);
+      localStorage.setItem('lekas_rindu_last_sync_at', displayTime);
+      setSyncStatus('synced');
+      alert('Data berhasil disimpan ke Google Drive!');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Gagal menyimpan ke Drive.');
+    }
+  };
+
+  const handleDisconnectGoogle = () => {
+    if (accessToken && window.google?.accounts?.oauth2) {
+      window.google.accounts.oauth2.revoke(accessToken);
+    }
+    setAccessToken(null);
+    setGoogleUser(null);
+    setDriveFileId(null);
+    setSyncStatus('disconnected');
+    setSyncError(null);
+    localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem('lekas_rindu_last_sync_at');
+  };
+
+  const handleQuickAction = (
+    action: 'new-booking' | 'new-quotation' | 'new-expense' | 'new-fee'
+  ) => {
+    if (action === 'new-booking') {
+      setActiveTab('booking');
+      setTriggerBookingModal(true);
+    } else if (action === 'new-quotation') {
+      setActiveTab('billing');
+      setTriggerQuoModal(true);
+    } else if (action === 'new-expense') {
+      setActiveTab('expenses');
+      setTriggerExpenseModal('expense');
+    } else if (action === 'new-fee') {
+      setActiveTab('expenses');
+      setTriggerExpenseModal('fee');
+    }
+  };
+
+  const handleSaveBooking = (booking: Booking, isNew: boolean) => {
+    setData((prev) => {
+      const bookings = isNew
+        ? [...prev.bookings, booking]
+        : prev.bookings.map((b) => (b.id === booking.id ? booking : b));
+
+      let clients = prev.clients;
+      const clientExists = prev.clients.some(
+        (c) =>
+          c.id === booking.clientId ||
+          c.name.toLowerCase() === booking.clientName.toLowerCase()
+      );
+      if (!clientExists && booking.clientName) {
+        clients = [
+          ...prev.clients,
+          {
+            id: booking.clientId || generateId('cli'),
+            name: booking.clientName,
+            whatsapp: booking.whatsapp,
+            instagram: '',
+            address: booking.location,
+            notes: `Auto-terdaftar dari Booking ${booking.category}`,
+            createdAt: getTodayISO(),
+          },
+        ];
+      }
+      return { ...prev, bookings, clients };
+    });
+  };
+
+  const handleDeleteBooking = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      bookings: prev.bookings.filter((b) => b.id !== id),
+    }));
+  };
+
+  const handleSaveDoc = (doc: BillingDoc, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      billingDocs: isNew
+        ? [doc, ...prev.billingDocs]
+        : prev.billingDocs.map((d) => (d.id === doc.id ? doc : d)),
+    }));
+  };
+
+  const handleDeleteDoc = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      billingDocs: prev.billingDocs.filter((d) => d.id !== id),
+    }));
+  };
+
+  const handleUpdateDocStatus = (docId: string, status: DocStatus) => {
+    setData((prev) => ({
+      ...prev,
+      billingDocs: prev.billingDocs.map((d) => (d.id === docId ? { ...d, status } : d)),
+    }));
+  };
+
+  const handleConvertToInvoice = (quo: BillingDoc) => {
+    setData((prev) => {
+      const newInvNumber = generateNextDocNumber(prev.billingDocs, 'Invoice');
+      const newInvId = generateId('doc');
+      const newInvoice: BillingDoc = {
+        ...quo,
+        id: newInvId,
+        docNumber: newInvNumber,
+        type: 'Invoice',
+        issueDate: getTodayISO(),
+        status: 'Belum Dibayar',
+        payments: [],
+        convertedFromQuoId: quo.id,
+        convertedToInvId: undefined,
+      };
+      const updatedDocs = prev.billingDocs.map((d) =>
+        d.id === quo.id ? { ...d, status: 'Disetujui' as DocStatus, convertedToInvId: newInvId } : d
+      );
+      return { ...prev, billingDocs: [newInvoice, ...updatedDocs] };
+    });
+  };
+
+  const handleCreateQuotationFromSim = (
+    items: LineItem[],
+    clientName: string,
+    notes: string
+  ) => {
+    setData((prev) => {
+      const docNumber = generateNextDocNumber(prev.billingDocs, 'Quotation');
+      const newQuo: BillingDoc = {
+        id: generateId('doc'),
+        docNumber,
+        type: 'Quotation',
+        clientId: '',
+        clientName,
+        clientWhatsapp: '',
+        eventCategory: 'Wedding',
+        eventDate: getTodayISO(),
+        issueDate: getTodayISO(),
+        dueDate: getTodayISO(),
+        items,
+        discount: 0,
+        status: 'Draft',
+        payments: [],
+        notes,
+      };
+      return { ...prev, billingDocs: [newQuo, ...prev.billingDocs] };
+    });
+    setActiveTab('billing');
+    alert('Simulasi berhasil dibuat menjadi Quotation Draft! Silakan cek di menu Quotation & Invoice.');
+  };
+
+  const handleSaveFreelancer = (f: Freelancer, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      freelancers: isNew
+        ? [...prev.freelancers, f]
+        : prev.freelancers.map((x) => (x.id === f.id ? f : x)),
+    }));
+  };
+
+  const handleDeleteFreelancer = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      freelancers: prev.freelancers.filter((x) => x.id !== id),
+    }));
+  };
+
+  const handleSaveFee = (fee: FreelanceFee, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      freelanceFees: isNew
+        ? [fee, ...prev.freelanceFees]
+        : prev.freelanceFees.map((x) => (x.id === fee.id ? fee : x)),
+    }));
+  };
+
+  const handleDeleteFee = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      freelanceFees: prev.freelanceFees.filter((x) => x.id !== id),
+    }));
+  };
+
+  const handleSaveExpense = (exp: Expense, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      expenses: isNew
+        ? [exp, ...prev.expenses]
+        : prev.expenses.map((x) => (x.id === exp.id ? exp : x)),
+    }));
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      expenses: prev.expenses.filter((x) => x.id !== id),
+    }));
+  };
+
+  const handleSaveClient = (client: Client, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      clients: isNew
+        ? [client, ...prev.clients]
+        : prev.clients.map((x) => (x.id === client.id ? client : x)),
+    }));
+  };
+
+  const handleDeleteClient = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      clients: prev.clients.filter((x) => x.id !== id),
+    }));
+  };
+
+  const handleUpdateBookingProgress = (
+    bookingId: string,
+    stage: EditingStage,
+    gdriveLink: string
+  ) => {
+    setData((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) =>
+        b.id === bookingId ? { ...b, editingStage: stage, gdriveLink } : b
+      ),
+    }));
+  };
+
+  const handleSaveGear = (gear: GearItem, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      gears: isNew
+        ? [...prev.gears, gear]
+        : prev.gears.map((g) => (g.id === gear.id ? gear : g)),
+    }));
+  };
+
+  const handleDeleteGear = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      gears: prev.gears.filter((g) => g.id !== id),
+    }));
+  };
+
+  const handleSavePrintOrder = (order: PrintOrder, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      printOrders: isNew
+        ? [order, ...prev.printOrders]
+        : prev.printOrders.map((p) => (p.id === order.id ? order : p)),
+    }));
+  };
+
+  const handleDeletePrintOrder = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      printOrders: prev.printOrders.filter((p) => p.id !== id),
+    }));
+  };
+
+  const handleSavePackage = (pkg: PackageItem, isNew: boolean) => {
+    setData((prev) => ({
+      ...prev,
+      packages: isNew
+        ? [...prev.packages, pkg]
+        : prev.packages.map((p) => (p.id === pkg.id ? pkg : p)),
+    }));
+  };
+
+  const handleDeletePackage = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      packages: prev.packages.filter((p) => p.id !== id),
+    }));
+  };
+
+  const handleSaveSettings = (studioSettings: StudioSettings) => {
+    setData((prev) => ({ ...prev, studioSettings }));
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
+      <div className={printDoc ? 'print:hidden' : ''}>
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          studioName={data.studioSettings.name}
+          onOpenSettings={() => setSettingsModalMode('settings')}
+          onOpenBackup={() => setSettingsModalMode('backup')}
+          onOpenSync={() => setSyncModalOpen(true)}
+          googleUser={googleUser}
+          syncStatus={syncStatus}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+        />
+
+        <header className="lg:hidden sticky top-0 z-20 bg-white border-b border-[#E2E8F0] px-4 py-3 flex items-center justify-between print:hidden">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#1B365D] flex items-center justify-center text-white">
+              <Camera className="w-4 h-4" />
+            </div>
+            <span className="font-extrabold text-sm text-[#1B365D]">
+              {data.studioSettings.name}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setSyncModalOpen(true)}
+              className="p-2 rounded-lg border border-[#E2E8F0] text-[#1B365D]"
+              aria-label="Sinkronisasi Google"
+            >
+              <Cloud className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="p-2 rounded-lg border border-[#E2E8F0] text-[#334155]"
+              aria-label="Buka menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        <main className="lg:pl-64">
+          <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                data={data}
+                onNavigate={setActiveTab}
+                onQuickAction={handleQuickAction}
+                onUpdateDocStatus={handleUpdateDocStatus}
+              />
+            )}
+
+            {activeTab === 'booking' && (
+              <BookingPage
+                bookings={data.bookings}
+                packages={data.packages}
+                freelancers={data.freelancers}
+                clients={data.clients}
+                onSaveBooking={handleSaveBooking}
+                onDeleteBooking={handleDeleteBooking}
+                onOpenWA={setWaPayload}
+                triggerNewModal={triggerBookingModal}
+                onConsumeTrigger={() => setTriggerBookingModal(false)}
+              />
+            )}
+
+            {activeTab === 'billing' && (
+              <BillingPage
+                docs={data.billingDocs}
+                packages={data.packages}
+                bookings={data.bookings}
+                clients={data.clients}
+                onSaveDoc={handleSaveDoc}
+                onDeleteDoc={handleDeleteDoc}
+                onConvertToInvoice={handleConvertToInvoice}
+                onPreviewPrint={setPrintDoc}
+                onOpenWA={setWaPayload}
+                triggerNewQuo={triggerQuoModal}
+                onConsumeTrigger={() => setTriggerQuoModal(false)}
+              />
+            )}
+
+            {activeTab === 'expenses' && (
+              <ExpensesPage
+                freelancers={data.freelancers}
+                freelanceFees={data.freelanceFees}
+                expenses={data.expenses}
+                bookings={data.bookings}
+                onSaveFreelancer={handleSaveFreelancer}
+                onDeleteFreelancer={handleDeleteFreelancer}
+                onSaveFee={handleSaveFee}
+                onDeleteFee={handleDeleteFee}
+                onSaveExpense={handleSaveExpense}
+                onDeleteExpense={handleDeleteExpense}
+                quickTrigger={triggerExpenseModal}
+                onConsumeTrigger={() => setTriggerExpenseModal(null)}
+              />
+            )}
+
+            {activeTab === 'clients' && (
+              <ClientsProgressPage
+                clients={data.clients}
+                bookings={data.bookings}
+                billingDocs={data.billingDocs}
+                onSaveClient={handleSaveClient}
+                onDeleteClient={handleDeleteClient}
+                onUpdateBookingProgress={handleUpdateBookingProgress}
+                onOpenWA={setWaPayload}
+              />
+            )}
+
+            {activeTab === 'operations' && (
+              <OperationsPage
+                gears={data.gears}
+                printOrders={data.printOrders}
+                bookings={data.bookings}
+                onSaveGear={handleSaveGear}
+                onDeleteGear={handleDeleteGear}
+                onSavePrintOrder={handleSavePrintOrder}
+                onDeletePrintOrder={handleDeletePrintOrder}
+              />
+            )}
+
+            {activeTab === 'packages' && (
+              <PackagesPage
+                packages={data.packages}
+                onSavePackage={handleSavePackage}
+                onDeletePackage={handleDeletePackage}
+              />
+            )}
+
+            {activeTab === 'calculator' && (
+              <CalculatorPage
+                packages={data.packages}
+                freelancers={data.freelancers}
+                onCreateQuotationFromSim={handleCreateQuotationFromSim}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      <WhatsAppModal
+        payload={waPayload}
+        studio={data.studioSettings}
+        onClose={() => setWaPayload(null)}
+      />
+
+      <DocumentPrintModal
+        doc={printDoc}
+        studio={data.studioSettings}
+        onClose={() => setPrintDoc(null)}
+      />
+
+      <StudioSettingsModal
+        mode={settingsModalMode}
+        settings={data.studioSettings}
+        onSaveSettings={handleSaveSettings}
+        appData={data}
+        onImportData={(imported) => setData(imported)}
+        onResetData={() => {
+          localStorage.removeItem(STORAGE_KEY);
+          setData(DEFAULT_APP_DATA);
+        }}
+        onClearAllData={() => {
+          setData((prev) => ({
+            studioSettings: prev.studioSettings,
+            clients: [],
+            packages: [],
+            bookings: [],
+            billingDocs: [],
+            freelancers: [],
+            freelanceFees: [],
+            expenses: [],
+            gears: [],
+            printOrders: [],
+          }));
+        }}
+        onClose={() => setSettingsModalMode(null)}
+      />
+
+      <GoogleSyncModal
+        open={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        googleUser={googleUser}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        syncError={syncError}
+        clientId={googleClientId}
+        hasEnvClientId={hasEnvClientId}
+        onSaveClientId={(id) => {
+          saveGoogleClientId(id);
+          setGoogleClientId(id.trim());
+        }}
+        onConnectGoogle={handleConnectGoogle}
+        onPullFromDrive={handlePullFromDrive}
+        onPushToDrive={handlePushToDrive}
+        onDisconnect={handleDisconnectGoogle}
+      />
+    </div>
+  );
+}

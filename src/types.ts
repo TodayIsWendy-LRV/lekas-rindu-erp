@@ -1,0 +1,224 @@
+export type MenuTab =
+  | 'dashboard'
+  | 'booking'
+  | 'billing'
+  | 'expenses'
+  | 'clients'
+  | 'operations'
+  | 'packages'
+  | 'calculator';
+
+export type EventCategory =
+  | 'Wedding'
+  | 'Prewedding'
+  | 'Engagement'
+  | 'Wisuda'
+  | 'Commercial'
+  | 'Family';
+
+export type DocStatus =
+  | 'Draft'
+  | 'Belum Dibayar'
+  | 'DP Masuk'
+  | 'Lunas'
+  | 'Jatuh Tempo'
+  | 'Disetujui';
+
+export type EditingStage =
+  | 'Menunggu Pemotretan'
+  | 'Backup & Seleksi Foto'
+  | 'Proses Editing'
+  | 'Revisi Client'
+  | 'Selesai & Link G-Drive Terkirim';
+
+export type GearStatus = 'Tersedia di Studio' | 'Dipakai Event' | 'Sedang Servis';
+export type PrintStatus =
+  | 'Belum Diproses'
+  | 'Proses Cetak'
+  | 'Selesai/Ready'
+  | 'Diserahkan ke Client';
+
+export interface StudioSettings {
+  name: string;
+  tagline: string;
+  address: string;
+  whatsapp: string;
+  email: string;
+  instagram: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  signatureDataUrl: string;
+  termsAndConditions: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  whatsapp: string;
+  instagram: string;
+  address: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface PackageItem {
+  id: string;
+  name: string;
+  type: 'Paket Utama' | 'Add-On';
+  category: EventCategory | 'Semua';
+  price: number;
+  workHours: number;
+  editedPhotos: string;
+  printDeliverables: string;
+  crewCount: number;
+  description: string;
+}
+
+export interface Booking {
+  id: string;
+  clientId: string;
+  clientName: string;
+  whatsapp: string;
+  category: EventCategory;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  packageId: string;
+  packageName: string;
+  notes: string;
+  crewIds: string[];
+  editingStage: EditingStage;
+  gdriveLink: string;
+  createdAt: string;
+}
+
+export interface LineItem {
+  id: string;
+  description: string;
+  qty: number;
+  price: number;
+}
+
+export interface PaymentRecord {
+  id: string;
+  label: string;
+  amount: number;
+  date: string;
+  method: string;
+  notes?: string;
+}
+
+export interface BillingDoc {
+  id: string;
+  docNumber: string;
+  type: 'Quotation' | 'Invoice';
+  clientId: string;
+  clientName: string;
+  clientWhatsapp: string;
+  bookingId?: string;
+  eventCategory: EventCategory;
+  eventDate: string;
+  issueDate: string;
+  dueDate: string;
+  items: LineItem[];
+  discount: number;
+  status: DocStatus;
+  payments: PaymentRecord[];
+  notes: string;
+  convertedFromQuoId?: string;
+  convertedToInvId?: string;
+}
+
+export interface Freelancer {
+  id: string;
+  name: string;
+  role: 'Second Photographer' | 'Videographer' | 'Editor' | 'Asisten Lighting' | 'Drone Pilot';
+  whatsapp: string;
+  accountInfo: string;
+  standardRate: number;
+}
+
+export interface FreelanceFee {
+  id: string;
+  freelancerId: string;
+  freelancerName: string;
+  role: string;
+  bookingId: string;
+  eventLabel: string;
+  date: string;
+  amount: number;
+  status: 'Belum Dibayar' | 'Sudah Transfer';
+  paidDate?: string;
+  notes?: string;
+}
+
+export type ExpenseCategory =
+  | 'Sewa Lensa/Kamera'
+  | 'Cetak Album & Frame'
+  | 'Transportasi & Akomodasi Crew'
+  | 'Konsumsi'
+  | 'Langganan Software/Cloud'
+  | 'Marketing'
+  | 'Operasional Studio';
+
+export interface Expense {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  date: string;
+  amount: number;
+  bookingId?: string;
+  notes: string;
+}
+
+export interface GearItem {
+  id: string;
+  name: string;
+  category: 'Kamera' | 'Lensa' | 'Lighting' | 'Drone' | 'Audio & Memori';
+  serialCode: string;
+  status: GearStatus;
+  assignedBookingId?: string;
+  notes: string;
+}
+
+export interface PrintOrder {
+  id: string;
+  bookingId: string;
+  clientName: string;
+  vendorName: string;
+  itemDescription: string;
+  cost: number;
+  status: PrintStatus;
+  orderDate: string;
+  estimatedDoneDate: string;
+  notes: string;
+}
+
+export interface AppData {
+  studioSettings: StudioSettings;
+  clients: Client[];
+  packages: PackageItem[];
+  bookings: Booking[];
+  billingDocs: BillingDoc[];
+  freelancers: Freelancer[];
+  freelanceFees: FreelanceFee[];
+  expenses: Expense[];
+  gears: GearItem[];
+  printOrders: PrintOrder[];
+}
+
+export interface WhatsAppPayload {
+  clientName: string;
+  phone: string;
+  eventCategory?: string;
+  eventDate?: string;
+  eventTime?: string;
+  location?: string;
+  docNumber?: string;
+  totalAmount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  gdriveLink?: string;
+}
