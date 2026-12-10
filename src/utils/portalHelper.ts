@@ -1,6 +1,5 @@
 import type { BillingDoc, Booking, ClientPortalSnapshot, StudioSettings } from '../types';
 import { calculateDocTotals } from './formatters';
-import { isSupabaseConfigured } from './supabaseSync';
 
 export function buildPortalSnapshot(
   booking: Booking,
@@ -58,7 +57,8 @@ export function encodePortalSnapshot(snapshot: ClientPortalSnapshot): string {
 
 export function decodePortalSnapshot(encoded: string): ClientPortalSnapshot | null {
   try {
-    const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((encoded.length + 3) % 4);
+    const padded =
+      encoded.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((encoded.length + 3) % 4);
     const bin = atob(padded);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) {
@@ -77,11 +77,21 @@ export function generateClientPortalUrl(
   workspaceId?: string
 ): string {
   const origin = window.location.origin;
+  const hasVercelSupabase = Boolean(
+    import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
+  );
+
+  // Jika Supabase sudah terpasang di Vercel, cukup pakai ID pendek (tanpa ?p=...)
+  if (hasVercelSupabase) {
+    const wsPart =
+      workspaceId && workspaceId !== 'lekas-rindu-main'
+        ? `&ws=${encodeURIComponent(workspaceId)}`
+        : '';
+    return `${origin}/?portal=${encodeURIComponent(booking.id)}${wsPart}`;
+  }
+
+  // Fallback jika belum memakai Supabase
   const snapshot = buildPortalSnapshot(booking, docs, studio);
   const encoded = encodePortalSnapshot(snapshot);
-  if (isSupabaseConfigured()) {
-    const ws = encodeURIComponent(workspaceId || 'lekas-rindu-main');
-    return `${origin}/?portal=${encodeURIComponent(booking.id)}&ws=${ws}&p=${encoded}`;
-  }
   return `${origin}/?p=${encoded}`;
 }
