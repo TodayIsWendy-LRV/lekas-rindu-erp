@@ -87,7 +87,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     label: 'DP 1 / Booking Fee',
     amount: 0,
     date: getTodayISO(),
-    method: 'Transfer BCA',
+    method: 'Transfer Bank Jago',
     notes: '',
   });
 
@@ -207,7 +207,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       label: remaining > 0 ? 'Pelunasan' : 'Termin Tambahan',
       amount: remaining,
       date: getTodayISO(),
-      method: 'Transfer BCA',
+      method: 'Transfer Bank Jago',
       notes: '',
     });
   };
@@ -370,7 +370,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               label: remaining > 0 ? 'Termin / Pelunasan' : 'Pembayaran',
                               amount: remaining,
                               date: getTodayISO(),
-                              method: 'Transfer BCA',
+                              method: 'Transfer Bank Jago',
                               notes: '',
                             });
                           }}
@@ -824,8 +824,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}
                     className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
                   >
-                    <option value="Transfer BCA">Transfer BCA</option>
+                    <option value="Transfer Bank Jago">Transfer Bank Jago</option>
                     <option value="Transfer Mandiri">Transfer Mandiri</option>
+                    <option value="Transfer BRI">Transfer BRI</option>
+                    <option value="Transfer BNI">Transfer BNI</option>
                     <option value="QRIS">QRIS</option>
                     <option value="Cash">Cash</option>
                   </select>
