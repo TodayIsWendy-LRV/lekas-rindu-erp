@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   LayoutDashboard,
   CalendarDays,
@@ -67,6 +67,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
+  const [logoError, setLogoError] = useState(false);
+
   const syncDotClass =
     syncStatus === 'synced'
       ? 'bg-emerald-500'
@@ -80,9 +82,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <div className="flex flex-col h-full bg-white border-r border-[#E2E8F0] w-64 select-none">
       <div className="px-5 py-5 border-b border-[#E2E8F0] flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#1B365D] flex items-center justify-center text-white shadow-sm">
-            <Camera className="w-5 h-5" />
-          </div>
+          {!logoError ? (
+            <img
+              src="/logo.png"
+              alt={studioName || 'LEKAS RINDU'}
+              onError={() => setLogoError(true)}
+              className="w-10 h-10 rounded-xl object-contain bg-white border border-[#E2E8F0] p-1 shadow-sm shrink-0"
+            />
+          ) : (
+            <div className="w-10 h-10 rounded-xl bg-[#1B365D] flex items-center justify-center text-white shadow-sm shrink-0">
+              <Camera className="w-5 h-5" />
+            </div>
+          )}
           <div>
             <h1 className="text-base font-extrabold tracking-tight text-[#1B365D] leading-tight">
               {studioName || 'LEKAS RINDU'}

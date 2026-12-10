@@ -43,6 +43,7 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
     encodedData ? decodePortalSnapshot(encodedData) : null
   );
   const [loading, setLoading] = useState(Boolean(portalId));
+  const [logoError, setLogoError] = useState(false);
 
   useEffect(() => {
     if (!portalId) {
@@ -98,13 +99,21 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] py-8 px-4">
       <div className="max-w-3xl mx-auto space-y-6">
-        {/* Header Brand */}
         <div className="rounded-2xl bg-[#1B365D] text-white p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
-                <Camera className="w-6 h-6 text-white" />
-              </div>
+              {!logoError ? (
+                <img
+                  src="/logo.png"
+                  alt={snapshot.studioName}
+                  onError={() => setLogoError(true)}
+                  className="w-12 h-12 rounded-xl object-contain bg-white p-1 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Camera className="w-6 h-6 text-white" />
+                </div>
+              )}
               <div>
                 <p className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
                   Portal Khusus Client
@@ -134,7 +143,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
           </div>
         </div>
 
-        {/* Kartu Jadwal */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
@@ -164,7 +172,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
           </div>
         </div>
 
-        {/* Kartu Progres Editing & Download Link G-Drive */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="text-sm font-extrabold text-[#1B365D]">
@@ -227,7 +234,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
           )}
         </div>
 
-        {/* Kartu Ringkasan Tagihan & Riwayat DP */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
@@ -299,7 +305,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
           </div>
         </div>
 
-        {/* S&K */}
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-2">
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#1B365D] flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" />

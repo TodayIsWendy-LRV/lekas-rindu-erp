@@ -90,7 +90,6 @@ function loadSavedGoogleUser(): GoogleUser | null {
 }
 
 export default function App() {
-  // Deteksi apakah URL dibuka sebagai Portal Client (?portal=... atau ?p=...)
   const urlParams = new URLSearchParams(window.location.search);
   const portalId = urlParams.get('portal');
   const portalWs = urlParams.get('ws');
@@ -106,9 +105,14 @@ export default function App() {
     );
   }
 
+  return <AdminWorkspace />;
+}
+
+function AdminWorkspace() {
   const [data, setData] = useState<AppData>(loadInitialData);
   const [activeTab, setActiveTab] = useState<MenuTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileLogoError, setMobileLogoError] = useState(false);
 
   const [waPayload, setWaPayload] = useState<WhatsAppPayload | null>(null);
   const [printDoc, setPrintDoc] = useState<BillingDoc | null>(null);
@@ -280,7 +284,6 @@ export default function App() {
     setSbConfig((prev) => ({ ...prev, url: '', anonKey: '' }));
   };
 
-  // Auto-push perubahan ke Supabase Real-Time (debounce 1.2 detik)
   useEffect(() => {
     if (teamSyncStatus !== 'live' || !sbClientRef.current) return;
     if (skipNextTeamPush.current) {
@@ -300,7 +303,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [data, teamSyncStatus, sbConfig.workspaceId, sbConfig.adminName]);
 
-  // Auto-sync ke Google Drive
   useEffect(() => {
     if (!accessToken || !googleUser) return;
     if (skipNextAutoUpload.current) {
@@ -749,9 +751,18 @@ export default function App() {
 
         <header className="lg:hidden sticky top-0 z-20 bg-white border-b border-[#E2E8F0] px-4 py-3 flex items-center justify-between print:hidden">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#1B365D] flex items-center justify-center text-white">
-              <Camera className="w-4 h-4" />
-            </div>
+            {!mobileLogoError ? (
+              <img
+                src="/logo.png"
+                alt={data.studioSettings.name}
+                onError={() => setMobileLogoError(true)}
+                className="w-8 h-8 rounded-lg object-contain bg-white border border-[#E2E8F0] p-0.5"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-[#1B365D] flex items-center justify-center text-white">
+                <Camera className="w-4 h-4" />
+              </div>
+            )}
             <span className="font-extrabold text-sm text-[#1B365D]">
               {data.studioSettings.name}
             </span>

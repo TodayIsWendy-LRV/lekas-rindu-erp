@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Printer, X, Camera } from 'lucide-react';
 import type { BillingDoc, StudioSettings } from '../types';
 import { calculateDocTotals, formatDateID, formatRupiah } from '../utils/formatters';
@@ -14,6 +14,8 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
   studio,
   onClose,
 }) => {
+  const [logoError, setLogoError] = useState(false);
+
   if (!doc) return null;
 
   const { subtotal, discount, total, paid, remaining } = calculateDocTotals(doc);
@@ -66,9 +68,18 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
       <div className="max-w-[210mm] mx-auto my-8 bg-white shadow-2xl rounded-xl p-10 md:p-12 text-[#1E293B] relative print:my-0 print:shadow-none print:rounded-none print:p-0 print:max-w-none">
         <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-6 border-b-2 border-[#1B365D]">
           <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-[#1B365D] flex items-center justify-center text-white shrink-0">
-              <Camera className="w-6 h-6" />
-            </div>
+            {!logoError ? (
+              <img
+                src="/logo.png"
+                alt={studio.name || 'LEKAS RINDU'}
+                onError={() => setLogoError(true)}
+                className="w-12 h-12 rounded-xl object-contain bg-white border border-[#E2E8F0] p-1 shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-[#1B365D] flex items-center justify-center text-white shrink-0">
+                <Camera className="w-6 h-6" />
+              </div>
+            )}
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight text-[#1B365D]">
                 {studio.name || 'LEKAS RINDU'}
