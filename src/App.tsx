@@ -60,6 +60,7 @@ import { PackagesPage } from './pages/PackagesPage';
 import { CalculatorPage } from './pages/CalculatorPage';
 import { ReportsAnalyticsPage } from './pages/ReportsAnalyticsPage';
 import { ClientPortalPage } from './pages/ClientPortalPage';
+import { PublicBookingPortalPage } from './pages/PublicBookingPortalPage';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -94,6 +95,17 @@ export default function App() {
   const portalId = urlParams.get('portal');
   const portalWs = urlParams.get('ws');
   const encodedPortal = urlParams.get('p');
+  const orderMode = urlParams.get('order');
+  const preselectedPkg = urlParams.get('pkg');
+
+  if (orderMode) {
+    return (
+      <PublicBookingPortalPage
+        workspaceId={portalWs}
+        preselectedPackageId={preselectedPkg}
+      />
+    );
+  }
 
   if (portalId || encodedPortal) {
     return (
@@ -120,7 +132,6 @@ function AdminWorkspace() {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
 
-  // PWA Install Prompt
   const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<BeforeInstallPromptEvent | null>(
     null
   );
@@ -141,7 +152,6 @@ function AdminWorkspace() {
     setDeferredPwaPrompt(null);
   };
 
-  // Google Drive Cloud Sync State
   const [googleClientId, setGoogleClientId] = useState<string>(getSavedGoogleClientId);
   const hasEnvClientId = Boolean(
     import.meta.env.VITE_GOOGLE_CLIENT_ID &&
@@ -159,7 +169,6 @@ function AdminWorkspace() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const skipNextAutoUpload = useRef(false);
 
-  // Supabase Multi-Admin Real-Time State
   const [sbConfig, setSbConfig] = useState<SupabaseConfig>(getSavedSupabaseConfig);
   const [teamSyncStatus, setTeamSyncStatus] = useState<TeamSyncStatus>('disconnected');
   const [onlineAdmins, setOnlineAdmins] = useState<string[]>([]);
@@ -181,7 +190,6 @@ function AdminWorkspace() {
     }
   }, [data]);
 
-  // Auto-connect Supabase jika sudah tersimpan URL & Anon Key
   useEffect(() => {
     if (sbConfig.url && sbConfig.anonKey && teamSyncStatus === 'disconnected') {
       void connectSupabaseTeam(sbConfig, true);
@@ -885,6 +893,7 @@ function AdminWorkspace() {
             {activeTab === 'packages' && (
               <PackagesPage
                 packages={data.packages}
+                workspaceId={sbConfig.workspaceId}
                 onSavePackage={handleSavePackage}
                 onDeletePackage={handleDeletePackage}
               />

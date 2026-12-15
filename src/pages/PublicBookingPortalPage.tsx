@@ -1,0 +1,958 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  CalendarDays,
+  MapPin,
+  Package,
+  CheckCircle2,
+  AlertTriangle,
+  AlertCircle,
+  Upload,
+  Send,
+  MessageCircle,
+  Link2,
+  Copy,
+  Check,
+  CreditCard,
+  FileText,
+} from 'lucide-react';
+import type {
+  BillingDoc,
+  Booking,
+  EventCategory,
+  LeadSource,
+  PackageItem,
+  StudioSettings,
+} from '../types';
+import { DEFAULT_APP_DATA } from '../data/mockData';
+import {
+  calculateDocTotals,
+  formatDateID,
+  formatRupiah,
+  getTodayISO,
+  normalizePhoneWA,
+} from '../utils/formatters';
+import { generateClientPortalUrl } from '../utils/portalHelper';
+import {
+  fetchPublicStudioCatalog,
+  submitPublicBookingOrder,
+  type BookedSlotInfo,
+} from '../utils/supabaseSync';
+
+const CATEGORIES: EventCategory[] = [
+  'Wedding',
+  'Prewedding',
+  'Engagement',
+  'Wisuda',
+  'Commercial',
+  'Family',
+];
+
+const LEAD_SOURCES: LeadSource[] = [
+  'Instagram Ads',
+  'Instagram Organik',
+  'TikTok',
+  'WO Rekanan',
+  'Referral Client',
+  'Google / Website',
+  'Lainnya',
+];
+
+function compressReceiptImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file resi.'));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      if (!file.type.startsWith('image/')) {
+        resolve(rawUrl);
+        return;
+      }
+      const img = new window.Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const maxW = 1000;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+interface PublicBookingPortalPageProps {
+  workspaceId: string | null;
+  preselectedPackageId: string | null;
+}
+
+export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = ({
+  workspaceId,
+  preselectedPackageId,
+}) => {
+  const ws = workspaceId || 'lekas-rindu-main';
+  const [loading, setLoading] = useState(true);
+  const [studio, setStudio] = useState<StudioSettings>(DEFAULT_APP_DATA.studioSettings);
+  const [packages, setPackages] = useState<PackageItem[]>([]);
+  const [bookedSlots, setBookedSlots] = useState<BookedSlotInfo[]>([]);
+  const [logoError, setLogoError] = useState(false);
+
+  // Form State
+  const [clientName, setClientName] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [instagram, setInstagram] = useState('');
+  const [address, setAddress] = useState('');
+  const [leadSource, setLeadSource] = useState<LeadSource>('Instagram Organik');
+  const [referralPartner, setReferralPartner] = useState('');
+
+  const [category, setCategory] = useState<EventCategory>('Wedding');
+  const [date, setDate] = useState('');
+  const [startTime, setStartTime] = useState('08:00');
+  const [endTime, setEndTime] = useState('16:00');
+  const [location, setLocation] = useState('');
+
+  const [mainPackageId, setMainPackageId] = useState('');
+  const [customPkgName, setCustomPkgName] = useState('Paket Dokumentasi Konsultasi');
+  const [customPkgPrice, setCustomPkgPrice] = useState(0);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState('');
+  const [agreeTerms, setAgreeTerms] = useState(false);
+
+  // Optional DP Upload
+  const [payDpNow, setPayDpNow] = useState(false);
+  const [dpAmount, setDpAmount] = useState(0);
+  const [dpMethod, setDpMethod] = useState('Transfer Bank Jago');
+  const [dpSenderName, setDpSenderName] = useState('');
+  const [dpReceiptUrl, setDpReceiptUrl] = useState('');
+  const [dpReceiptName, setDpReceiptName] = useState('');
+  const [processingImg, setProcessingImg] = useState(false);
+  const dpInputRef = useRef<HTMLInputElement>(null);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedPortal, setCopiedPortal] = useState(false);
+
+  const [successResult, setSuccessResult] = useState<{
+    booking: Booking;
+    invoice: BillingDoc;
+    portalUrl: string;
+    total: number;
+    savedToDatabase: boolean;
+    hasDpReceipt: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    fetchPublicStudioCatalog(ws)
+      .then((res) => {
+        setStudio(res.studioSettings);
+        setPackages(res.packages);
+        setBookedSlots(res.bookedSlots);
+        const mainPkgs = res.packages.filter((p) => p.type === 'Paket Utama');
+        const pre = preselectedPackageId
+          ? mainPkgs.find((p) => p.id === preselectedPackageId)
+          : mainPkgs[0];
+        if (pre) {
+          setMainPackageId(pre.id);
+          if (pre.category !== 'Semua') setCategory(pre.category);
+        } else {
+          setMainPackageId('custom');
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [ws, preselectedPackageId]);
+
+  const mainPackages = useMemo(
+    () => packages.filter((p) => p.type === 'Paket Utama'),
+    [packages]
+  );
+  const addonPackages = useMemo(
+    () => packages.filter((p) => p.type === 'Add-On'),
+    [packages]
+  );
+
+  const selectedMainPkg = mainPackages.find((p) => p.id === mainPackageId) || null;
+  const selectedAddons = addonPackages.filter((a) => selectedAddonIds.includes(a.id));
+
+  const mainPrice = selectedMainPkg ? selectedMainPkg.price : customPkgPrice;
+  const addonsTotal = selectedAddons.reduce((s, a) => s + a.price, 0);
+  const grandTotal = mainPrice + addonsTotal;
+  const minDp30 = Math.round(grandTotal * 0.3);
+
+  useEffect(() => {
+    if (minDp30 > 0 && dpAmount === 0) {
+      setDpAmount(minDp30);
+    }
+  }, [minDp30]);
+
+  const dateConflicts = useMemo(() => {
+    if (!date) return [];
+    return bookedSlots.filter((s) => s.date === date);
+  }, [bookedSlots, date]);
+
+  const toggleAddon = (id: string) => {
+    setSelectedAddonIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleDpFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMsg('Ukuran foto resi maksimal 10 MB.');
+      return;
+    }
+    try {
+      setErrorMsg(null);
+      setProcessingImg(true);
+      const url = await compressReceiptImage(file);
+      setDpReceiptUrl(url);
+      setDpReceiptName(file.name);
+    } catch {
+      setErrorMsg('Gagal memproses gambar bukti transfer.');
+    } finally {
+      setProcessingImg(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!date) {
+      setErrorMsg('Silakan pilih tanggal pemotretan.');
+      return;
+    }
+    if (!agreeTerms) {
+      setErrorMsg('Mohon centang persetujuan Syarat & Ketentuan terlebih dahulu.');
+      return;
+    }
+    if (payDpNow && !dpReceiptUrl) {
+      setErrorMsg('Mohon upload bukti resi transfer DP atau nonaktifkan opsi bayar DP sekarang.');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      const pkgName = selectedMainPkg ? selectedMainPkg.name : customPkgName;
+      const result = await submitPublicBookingOrder({
+        workspaceId: ws,
+        clientName,
+        whatsapp,
+        instagram,
+        address,
+        leadSource,
+        referralPartner,
+        category,
+        date,
+        startTime,
+        endTime,
+        location,
+        mainPackageId: selectedMainPkg ? selectedMainPkg.id : '',
+        mainPackageName: pkgName,
+        mainPackagePrice: mainPrice,
+        addonItems: selectedAddons.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+        notes,
+        dpSubmission:
+          payDpNow && dpReceiptUrl
+            ? {
+                amount: dpAmount || minDp30,
+                method: dpMethod,
+                senderName: dpSenderName || clientName,
+                date: getTodayISO(),
+                receiptDataUrl: dpReceiptUrl,
+                receiptFileName: dpReceiptName,
+              }
+            : undefined,
+      });
+
+      const portalUrl = generateClientPortalUrl(
+        result.booking,
+        [result.invoice],
+        result.studioSettings,
+        ws
+      );
+      const { total } = calculateDocTotals(result.invoice);
+
+      setSuccessResult({
+        booking: result.booking,
+        invoice: result.invoice,
+        portalUrl,
+        total,
+        savedToDatabase: result.savedToDatabase,
+        hasDpReceipt: Boolean(payDpNow && dpReceiptUrl),
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan saat mengirim booking. Silakan coba lagi.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const waNum = normalizePhoneWA(studio.whatsapp);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <div className="w-10 h-10 rounded-xl bg-[#1B365D] text-white flex items-center justify-center mx-auto animate-pulse">
+            <Camera className="w-5 h-5" />
+          </div>
+          <p className="text-sm font-bold text-[#1B365D]">Memuat Form Booking LEKAS RINDU...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (successResult) {
+    const waConfirmMsg =
+      `Halo Admin *${studio.name}*,\n` +
+      `Saya sudah mengisi Form Booking Online:\n\n` +
+      `• *Nama:* ${successResult.booking.clientName}\n` +
+      `• *No. Invoice:* ${successResult.invoice.docNumber}\n` +
+      `• *Acara:* ${successResult.booking.category} (${formatDateID(
+        successResult.booking.date
+      )})\n` +
+      `• *Paket:* ${successResult.booking.packageName}\n` +
+      `• *Total Tagihan:* ${formatRupiah(successResult.total)}\n` +
+      `${
+        successResult.hasDpReceipt
+          ? `• *Status DP:* Bukti resi transfer DP sudah di-upload di portal (segera diverifikasi admin)\n`
+          : ''
+      }` +
+      `• *Link Portal Saya:* ${successResult.portalUrl}\n\n` +
+      `Mohon konfirmasinya ya Kak. Terima kasih!`;
+
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] py-10 px-4">
+        <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-[#E2E8F0] shadow-sm overflow-hidden">
+          <div className="p-6 sm:p-8 bg-[#1B365D] text-white text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold">
+              Booking &amp; Invoice Berhasil Dibuat!
+            </h1>
+            <p className="text-xs text-slate-200">
+              {successResult.savedToDatabase
+                ? `Jadwal Anda resmi tercatat di sistem ${studio.name} dan Invoice otomatis telah diterbitkan.`
+                : 'Ringkasan booking & invoice Anda siap dikirim ke WhatsApp admin.'}
+            </p>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <p className="text-[#64748B] font-bold uppercase text-[10px]">Nomor Invoice</p>
+                <p className="text-lg font-extrabold text-[#1B365D] mt-1 tabular-nums">
+                  {successResult.invoice.docNumber}
+                </p>
+                <p className="text-[#475569] mt-0.5">{successResult.booking.clientName}</p>
+              </div>
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <p className="text-[#64748B] font-bold uppercase text-[10px]">Total Tagihan</p>
+                <p className="text-lg font-extrabold text-[#1E293B] mt-1 tabular-nums">
+                  {formatRupiah(successResult.total)}
+                </p>
+                <p className="text-[#475569] mt-0.5">
+                  {formatDateID(successResult.booking.date)} ({successResult.booking.startTime}–
+                  {successResult.booking.endTime})
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#1B365D]/5 border border-[#1B365D]/20 space-y-2.5">
+              <p className="text-xs font-extrabold text-[#1B365D]">
+                Link Portal Pribadi Anda (Simpan Link Ini):
+              </p>
+              <p className="text-xs text-[#475569] leading-relaxed">
+                Gunakan link ini kapan saja untuk mengecek status pembayaran DP, pelunasan, jadwal,
+                progres editing, hingga download link foto Google Drive.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <a
+                  href={successResult.portalUrl}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>Buka Portal Client Saya</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(successResult.portalUrl);
+                    setCopiedPortal(true);
+                    setTimeout(() => setCopiedPortal(false), 2000);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-white border border-[#1B365D] text-[#1B365D] text-xs font-bold"
+                >
+                  {copiedPortal ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-600" />
+                      <span>Tersalin!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Salin Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {waNum && (
+              <a
+                href={`https://wa.me/${waNum}?text=${encodeURIComponent(waConfirmMsg)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Kabari Admin via WhatsApp Sekarang</span>
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] py-8 px-4">
+      <div className="max-w-3xl mx-auto space-y-6">
+        {/* Header Studio */}
+        <div className="rounded-2xl bg-[#1B365D] text-white p-6 sm:p-8 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {!logoError ? (
+                <img
+                  src="/logo.png"
+                  alt={studio.name}
+                  onError={() => setLogoError(true)}
+                  className="w-12 h-12 rounded-xl object-contain bg-white p-1 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Camera className="w-6 h-6 text-white" />
+                </div>
+              )}
+              <div>
+                <p className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
+                  Form Booking Resmi
+                </p>
+                <h1 className="text-2xl font-extrabold tracking-tight">{studio.name}</h1>
+              </div>
+            </div>
+            {waNum && (
+              <a
+                href={`https://wa.me/${waNum}?text=${encodeURIComponent(
+                  `Halo Admin ${studio.name}, saya ingin konsultasi sebelum mengisi form booking.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Konsultasi WA</span>
+              </a>
+            )}
+          </div>
+          <p className="text-xs text-slate-200 mt-4 leading-relaxed">
+            Silakan lengkapi data pemotretan di bawah ini. Tanggal acara, rincian paket, dan Invoice
+            resmi akan langsung tercatat di sistem studio kami.
+          </p>
+        </div>
+
+        {errorMsg && (
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* 1. Data Client */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
+            <h2 className="text-sm font-extrabold text-[#1B365D]">1. Data Client / Pasangan</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Nama Lengkap / Pasangan *
+                </label>
+                <input
+                  required
+                  placeholder="Contoh: Nanda & Arif"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Nomor WhatsApp Aktif *
+                </label>
+                <input
+                  required
+                  placeholder="0812xxxxxxxx"
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Username Instagram (Opsional)
+                </label>
+                <input
+                  placeholder="@username"
+                  value={instagram}
+                  onChange={(e) => setInstagram(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Alamat Domisili
+                </label>
+                <input
+                  placeholder="Kota / Alamat lengkap"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Mengetahui {studio.name} dari mana?
+                </label>
+                <select
+                  value={leadSource}
+                  onChange={(e) => setLeadSource(e.target.value as LeadSource)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                >
+                  {LEAD_SOURCES.map((ls) => (
+                    <option key={ls} value={ls}>
+                      {ls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Nama WO / Pemberi Referral (Jika ada)
+                </label>
+                <input
+                  placeholder="Opsional"
+                  value={referralPartner}
+                  onChange={(e) => setReferralPartner(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Jadwal & Lokasi */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
+            <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
+              <CalendarDays className="w-4 h-4" />
+              <span>2. Tanggal, Waktu &amp; Lokasi Pemotretan</span>
+            </h2>
+
+            {dateConflicts.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-amber-900">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-bold">
+                    Info Ketersediaan: Pada tanggal {formatDateID(date)} sudah ada{' '}
+                    {dateConflicts.length} jadwal di studio kami:
+                  </p>
+                  <ul className="mt-1 list-disc list-inside">
+                    {dateConflicts.map((c, idx) => (
+                      <li key={idx}>
+                        Sesi {c.category} ({c.startTime}–{c.endTime} WIB)
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1">
+                    Jika jam berbeda atau ingin cek ketersediaan tim cadangan, silakan konsultasikan
+                    dengan admin via WA.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Kategori Acara *
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as EventCategory)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Tanggal Pemotretan *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Jam Mulai</label>
+                  <input
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">Jam Selesai</label>
+                  <input
+                    type="time"
+                    value={endTime}
+                    onChange={(e) => setEndTime(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">
+                  Lokasi / Nama Venue Acara *
+                </label>
+                <div className="relative">
+                  <MapPin className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    required
+                    placeholder="Contoh: Grand Mahakam, Samarinda"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E2E8F0] text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Pilih Paket & Add-On */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
+            <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
+              <Package className="w-4 h-4" />
+              <span>3. Pilihan Paket Dokumentasi &amp; Add-On</span>
+            </h2>
+
+            {mainPackages.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {mainPackages.map((pkg) => {
+                  const active = mainPackageId === pkg.id;
+                  return (
+                    <button
+                      type="button"
+                      key={pkg.id}
+                      onClick={() => {
+                        setMainPackageId(pkg.id);
+                        if (pkg.category !== 'Semua') setCategory(pkg.category);
+                      }}
+                      className={`text-left p-4 rounded-xl border transition-all ${
+                        active
+                          ? 'border-[#1B365D] bg-[#1B365D]/5 ring-2 ring-[#1B365D]/20'
+                          : 'border-[#E2E8F0] hover:border-[#1B365D]/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase text-[#64748B]">
+                          {pkg.category} • {pkg.workHours > 0 ? `${pkg.workHours} Jam` : 'Full Event'}
+                        </span>
+                        {active && <CheckCircle2 className="w-4 h-4 text-[#1B365D]" />}
+                      </div>
+                      <p className="text-sm font-extrabold text-[#1E293B] mt-1">{pkg.name}</p>
+                      <p className="text-base font-extrabold text-[#1B365D] mt-0.5 tabular-nums">
+                        {formatRupiah(pkg.price)}
+                      </p>
+                      <p className="text-[11px] text-[#64748B] mt-1.5 leading-relaxed">
+                        {pkg.description || pkg.editedPhotos}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">
+                    Nama Paket yang Dikonsultasikan *
+                  </label>
+                  <input
+                    required
+                    value={customPkgName}
+                    onChange={(e) => setCustomPkgName(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#334155] mb-1">
+                    Harga Paket Kesepakatan (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={customPkgPrice}
+                    onChange={(e) => setCustomPkgPrice(Number(e.target.value) || 0)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
+
+            {addonPackages.length > 0 && (
+              <div className="pt-2 space-y-2">
+                <p className="text-xs font-bold text-[#334155]">
+                  Layanan Tambahan / Add-On (Opsional):
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {addonPackages.map((ad) => {
+                    const checked = selectedAddonIds.includes(ad.id);
+                    return (
+                      <label
+                        key={ad.id}
+                        className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer text-xs ${
+                          checked
+                            ? 'border-[#1B365D] bg-[#1B365D]/5 font-bold'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAddon(ad.id)}
+                            className="rounded"
+                          />
+                          <span>{ad.name}</span>
+                        </div>
+                        <span className="text-[#1B365D] font-extrabold tabular-nums">
+                          +{formatRupiah(ad.price)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-[#334155] mb-1">
+                Catatan Khusus / Request Konsep / Rundown
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Mis: Nuansa foto warm candid, atau catatan lokasi..."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full rounded-xl border border-[#E2E8F0] p-3 text-sm"
+              />
+            </div>
+          </div>
+
+          {/* 4. Ringkasan Biaya, Opsional Upload DP, & S&K */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
+            <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
+              <CreditCard className="w-4 h-4" />
+              <span>4. Ringkasan Tagihan &amp; Konfirmasi Booking</span>
+            </h2>
+
+            <div className="p-4 rounded-xl bg-[#1B365D] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-slate-200">Total Estimasi Invoice</p>
+                <p className="text-2xl font-extrabold tabular-nums">{formatRupiah(grandTotal)}</p>
+              </div>
+              <div className="text-left sm:text-right">
+                <p className="text-[11px] text-slate-200">Minimal DP 30% untuk Kunci Tanggal</p>
+                <p className="text-base font-extrabold text-emerald-300 tabular-nums">
+                  {formatRupiah(minDp30)}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs space-y-1">
+              <p className="font-bold text-[#1B365D]">Rekening Resmi {studio.name}:</p>
+              <p className="font-extrabold text-sm text-[#1E293B] tabular-nums">
+                {studio.bankName} — {studio.bankAccountNumber}
+              </p>
+              <p className="text-[#475569]">a.n. {studio.bankAccountHolder}</p>
+            </div>
+
+            <label className="flex items-center gap-2.5 p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer text-xs font-bold text-[#1B365D]">
+              <input
+                type="checkbox"
+                checked={payDpNow}
+                onChange={(e) => setPayDpNow(e.target.checked)}
+                className="rounded"
+              />
+              <span>Saya sudah transfer DP sekarang &amp; ingin langsung upload bukti resi</span>
+            </label>
+
+            {payDpNow && (
+              <div className="p-4 rounded-xl border border-[#CBD5E1] bg-white space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                      Nominal DP (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={dpAmount}
+                      onChange={(e) => setDpAmount(Number(e.target.value) || 0)}
+                      className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                      Metode Transfer
+                    </label>
+                    <select
+                      value={dpMethod}
+                      onChange={(e) => setDpMethod(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                    >
+                      <option value="Transfer Bank Jago">Transfer Bank Jago</option>
+                      <option value="Transfer Mandiri">Transfer Mandiri</option>
+                      <option value="Transfer BRI">Transfer BRI</option>
+                      <option value="Transfer BNI">Transfer BNI</option>
+                      <option value="QRIS">QRIS</option>
+                      <option value="Cash">Cash</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                      Atas Nama Pengirim
+                    </label>
+                    <input
+                      placeholder="Nama rekening pengirim"
+                      value={dpSenderName}
+                      onChange={(e) => setDpSenderName(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
+                  <input
+                    ref={dpInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleDpFileChange}
+                    className="hidden"
+                  />
+                  {dpReceiptUrl ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={dpReceiptUrl}
+                        alt="Preview Resi"
+                        className="w-12 h-12 rounded-lg object-cover border border-[#E2E8F0]"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-bold text-[#1B365D] truncate">{dpReceiptName}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (dpInputRef.current) dpInputRef.current.value = '';
+                            setDpReceiptUrl('');
+                            setDpReceiptName('');
+                          }}
+                          className="text-[11px] font-bold text-rose-600 hover:underline"
+                        >
+                          Hapus Foto Resi
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[#64748B]">
+                        Pilih foto / screenshot resi transfer DP
+                      </span>
+                      <button
+                        type="button"
+                        disabled={processingImg}
+                        onClick={() => dpInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#1B365D] text-[#1B365D] text-xs font-bold"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{processingImg ? 'Memproses...' : 'Upload Resi'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#1B365D] flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" />
+                <span>Syarat &amp; Ketentuan {studio.name}</span>
+              </p>
+              <p className="text-[11px] text-[#475569] whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto">
+                {studio.termsAndConditions}
+              </p>
+              <label className="flex items-center gap-2 pt-2 border-t border-[#E2E8F0] text-xs font-bold text-[#1E293B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={agreeTerms}
+                  onChange={(e) => setAgreeTerms(e.target.checked)}
+                  className="rounded"
+                />
+                <span>Saya telah membaca dan menyetujui Syarat &amp; Ketentuan di atas.</span>
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting || processingImg}
+              className="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-xl bg-[#1B365D] hover:bg-[#132744] text-white text-sm font-bold shadow-sm disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              <span>
+                {submitting
+                  ? 'Mengirim Booking & Membuat Invoice...'
+                  : 'Kirim Form Booking & Terbitkan Invoice'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

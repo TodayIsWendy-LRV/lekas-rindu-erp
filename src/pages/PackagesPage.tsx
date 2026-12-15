@@ -1,20 +1,34 @@
 import React, { useState } from 'react';
-import { Plus, Edit2, Trash2, Clock, Image, Users, Printer, X } from 'lucide-react';
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  Clock,
+  Image,
+  Users,
+  Printer,
+  Link2,
+  Check,
+  X,
+} from 'lucide-react';
 import type { EventCategory, PackageItem } from '../types';
 import { formatRupiah, generateId } from '../utils/formatters';
 
 interface PackagesPageProps {
   packages: PackageItem[];
+  workspaceId?: string;
   onSavePackage: (pkg: PackageItem, isNew: boolean) => void;
   onDeletePackage: (id: string) => void;
 }
 
 export const PackagesPage: React.FC<PackagesPageProps> = ({
   packages,
+  workspaceId,
   onSavePackage,
   onDeletePackage,
 }) => {
   const [filterType, setFilterType] = useState<'Semua' | 'Paket Utama' | 'Add-On'>('Semua');
+  const [copiedPkgId, setCopiedPkgId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PackageItem | null>(null);
   const [form, setForm] = useState<Omit<PackageItem, 'id'>>({
@@ -60,6 +74,17 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({
     setModalOpen(true);
   };
 
+  const handleCopyOrderLink = async (pkgId: string) => {
+    const wsPart =
+      workspaceId && workspaceId !== 'lekas-rindu-main'
+        ? `&ws=${encodeURIComponent(workspaceId)}`
+        : '';
+    const url = `${window.location.origin}/?order=new&pkg=${encodeURIComponent(pkgId)}${wsPart}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedPkgId(pkgId);
+    setTimeout(() => setCopiedPkgId(null), 2000);
+  };
+
   const visiblePackages = packages.filter(
     (p) => filterType === 'Semua' || p.type === filterType
   );
@@ -69,10 +94,10 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-[#1B365D]">
-            Katalog Paket & Add-On
+            Katalog Paket &amp; Add-On
           </h2>
           <p className="text-xs text-[#64748B]">
-            Master daftar harga yang otomatis mengisi dropdown Booking, Quotation & Kalkulator
+            Master daftar harga yang otomatis mengisi dropdown Booking, Quotation, Kalkulator &amp; Form Order Client
           </p>
         </div>
 
@@ -142,23 +167,44 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({
               <p className="text-xs text-[#64748B] mt-2 leading-relaxed">{pkg.description}</p>
             </div>
 
-            <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-2 gap-2 text-[11px] text-[#334155]">
-              <div className="flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>{pkg.workHours > 0 ? `${pkg.workHours} Jam Kerja` : 'Full Event'}</span>
+            <div className="space-y-3">
+              <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-2 gap-2 text-[11px] text-[#334155]">
+                <div className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>{pkg.workHours > 0 ? `${pkg.workHours} Jam Kerja` : 'Full Event'}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>{pkg.crewCount} Kru</span>
+                </div>
+                <div className="flex items-center gap-1.5 col-span-2">
+                  <Image className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                  <span className="truncate">{pkg.editedPhotos}</span>
+                </div>
+                <div className="flex items-center gap-1.5 col-span-2">
+                  <Printer className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                  <span className="truncate">{pkg.printDeliverables}</span>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>{pkg.crewCount} Kru</span>
-              </div>
-              <div className="flex items-center gap-1.5 col-span-2">
-                <Image className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-                <span className="truncate">{pkg.editedPhotos}</span>
-              </div>
-              <div className="flex items-center gap-1.5 col-span-2">
-                <Printer className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-                <span className="truncate">{pkg.printDeliverables}</span>
-              </div>
+
+              {pkg.type === 'Paket Utama' && (
+                <button
+                  onClick={() => handleCopyOrderLink(pkg.id)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl border border-[#1B365D]/30 bg-[#F8FAFC] hover:bg-[#1B365D] hover:text-white text-[#1B365D] text-xs font-bold transition-colors"
+                >
+                  {copiedPkgId === pkg.id ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Link Order Paket Disalin!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>Salin Link Order Paket Ini</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         ))}

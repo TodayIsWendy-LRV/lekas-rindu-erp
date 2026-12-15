@@ -1,5 +1,18 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppData, ClientPaymentSubmission, ClientPortalSnapshot } from '../types';
+import type {
+  AppData,
+  BillingDoc,
+  Booking,
+  Client,
+  ClientPaymentSubmission,
+  ClientPortalSnapshot,
+  EventCategory,
+  LeadSource,
+  PackageItem,
+  StudioSettings,
+} from '../types';
+import { DEFAULT_APP_DATA } from '../data/mockData';
+import { generateId, generateNextDocNumber, getTodayISO } from './formatters';
 import { buildPortalSnapshot } from './portalHelper';
 
 export interface SupabaseConfig {
@@ -235,6 +248,263 @@ export async function removePortalConfirmation(
     snapshot: { ...snap, pendingConfirmations: filtered },
     updated_at: new Date().toISOString(),
   });
+}
+
+export interface BookedSlotInfo {
+  date: string;
+  category: EventCategory;
+  startTime: string;
+  endTime: string;
+}
+
+export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
+  studioSettings: StudioSettings;
+  packages: PackageItem[];
+  bookedSlots: BookedSlotInfo[];
+  connected: boolean;
+}> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) {
+    return {
+      studioSettings: DEFAULT_APP_DATA.studioSettings,
+      packages: DEFAULT_APP_DATA.packages,
+      bookedSlots: [],
+      connected: false,
+    };
+  }
+  try {
+    const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+    const ws = await fetchWorkspaceData(client, workspaceId);
+    if (!ws?.data) {
+      return {
+        studioSettings: DEFAULT_APP_DATA.studioSettings,
+        packages: DEFAULT_APP_DATA.packages,
+        bookedSlots: [],
+        connected: true,
+      };
+    }
+    return {
+      studioSettings: ws.data.studioSettings || DEFAULT_APP_DATA.studioSettings,
+      packages: ws.data.packages || [],
+      bookedSlots: (ws.data.bookings || []).map((b) => ({
+        date: b.date,
+        category: b.category,
+        startTime: b.startTime,
+        endTime: b.endTime,
+      })),
+      connected: true,
+    };
+  } catch {
+    return {
+      studioSettings: DEFAULT_APP_DATA.studioSettings,
+      packages: DEFAULT_APP_DATA.packages,
+      bookedSlots: [],
+      connected: false,
+    };
+  }
+}
+
+export interface PublicBookingOrderInput {
+  workspaceId: string;
+  clientName: string;
+  whatsapp: string;
+  instagram: string;
+  address: string;
+  leadSource: LeadSource;
+  referralPartner: string;
+  category: EventCategory;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  mainPackageId: string;
+  mainPackageName: string;
+  mainPackagePrice: number;
+  addonItems: { id: string; name: string; price: number }[];
+  notes: string;
+  dpSubmission?: {
+    amount: number;
+    method: string;
+    senderName: string;
+    date: string;
+    receiptDataUrl: string;
+    receiptFileName: string;
+  };
+}
+
+export async function submitPublicBookingOrder(input: PublicBookingOrderInput): Promise<{
+  booking: Booking;
+  invoice: BillingDoc;
+  studioSettings: StudioSettings;
+  savedToDatabase: boolean;
+}> {
+  const cfg = getSavedSupabaseConfig();
+  const client =
+    cfg.url && cfg.anonKey ? createSupabaseClientSafe(cfg.url, cfg.anonKey) : null;
+
+  let currentData: AppData = {
+    ...DEFAULT_APP_DATA,
+    clients: [],
+    packages: [],
+    bookings: [],
+    billingDocs: [],
+    freelancers: [],
+    freelanceFees: [],
+    expenses: [],
+    gears: [],
+    printOrders: [],
+  };
+
+  if (client) {
+    const remote = await fetchWorkspaceData(client, input.workspaceId);
+    if (remote?.data) {
+      currentData = { ...DEFAULT_APP_DATA, ...remote.data };
+    }
+  }
+
+  const today = getTodayISO();
+  const existingClient = currentData.clients.find(
+    (c) =>
+      c.name.toLowerCase() === input.clientName.trim().toLowerCase() ||
+      (input.whatsapp && c.whatsapp === input.whatsapp.trim())
+  );
+
+  const clientId = existingClient?.id || generateId('cli');
+  const clientRecord: Client = existingClient
+    ? {
+        ...existingClient,
+        whatsapp: input.whatsapp.trim() || existingClient.whatsapp,
+        instagram: input.instagram.trim() || existingClient.instagram,
+        address: input.address.trim() || existingClient.address,
+      }
+    : {
+        id: clientId,
+        name: input.clientName.trim(),
+        whatsapp: input.whatsapp.trim(),
+        instagram: input.instagram.trim(),
+        address: input.address.trim(),
+        notes: input.notes.trim() || 'Booking melalui Portal Online Client',
+        leadSource: input.leadSource,
+        referralPartner: input.referralPartner.trim(),
+        createdAt: today,
+      };
+
+  const bookingId = generateId('bkg');
+  const newBooking: Booking = {
+    id: bookingId,
+    clientId,
+    clientName: input.clientName.trim(),
+    whatsapp: input.whatsapp.trim(),
+    category: input.category,
+    date: input.date,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    location: input.location.trim(),
+    packageId: input.mainPackageId,
+    packageName: input.mainPackageName,
+    notes: input.notes.trim(),
+    crewIds: [],
+    editingStage: 'Menunggu Pemotretan',
+    gdriveLink: '',
+    leadSource: input.leadSource,
+    referralPartner: input.referralPartner.trim(),
+    referralCommission: 0,
+    referralPaid: false,
+    createdAt: today,
+  };
+
+  const invoiceNumber = generateNextDocNumber(currentData.billingDocs, 'Invoice');
+  const invoiceItems = [
+    {
+      id: generateId('it'),
+      description: input.mainPackageName,
+      qty: 1,
+      price: input.mainPackagePrice,
+    },
+    ...input.addonItems.map((ad) => ({
+      id: generateId('it'),
+      description: ad.name,
+      qty: 1,
+      price: ad.price,
+    })),
+  ];
+
+  const newInvoice: BillingDoc = {
+    id: generateId('doc'),
+    docNumber: invoiceNumber,
+    type: 'Invoice',
+    clientId,
+    clientName: input.clientName.trim(),
+    clientWhatsapp: input.whatsapp.trim(),
+    bookingId,
+    eventCategory: input.category,
+    eventDate: input.date,
+    issueDate: today,
+    dueDate: input.date,
+    items: invoiceItems,
+    discount: 0,
+    status: 'Belum Dibayar',
+    payments: [],
+    notes: 'Dibuat otomatis dari Portal Booking Client LEKAS RINDU.',
+  };
+
+  if (client) {
+    const nextClients = existingClient
+      ? currentData.clients.map((c) => (c.id === clientId ? clientRecord : c))
+      : [clientRecord, ...currentData.clients];
+
+    const updatedData: AppData = {
+      ...currentData,
+      clients: nextClients,
+      bookings: [...currentData.bookings, newBooking],
+      billingDocs: [newInvoice, ...currentData.billingDocs],
+    };
+
+    await pushWorkspaceData(
+      client,
+      input.workspaceId,
+      updatedData,
+      `Portal Booking (${input.clientName.trim()})`
+    );
+
+    if (input.dpSubmission && input.dpSubmission.receiptDataUrl) {
+      const snap = buildPortalSnapshot(
+        newBooking,
+        updatedData.billingDocs,
+        updatedData.studioSettings
+      );
+      const sub: ClientPaymentSubmission = {
+        id: generateId('sub'),
+        bookingId,
+        clientName: newBooking.clientName,
+        docNumber: newInvoice.docNumber,
+        label: 'DP / Booking Fee (Portal Order)',
+        amount: input.dpSubmission.amount,
+        date: input.dpSubmission.date,
+        method: input.dpSubmission.method,
+        senderName: input.dpSubmission.senderName || newBooking.clientName,
+        notes: 'Di-upload langsung saat mengisi form booking.',
+        receiptDataUrl: input.dpSubmission.receiptDataUrl,
+        receiptFileName: input.dpSubmission.receiptFileName,
+        submittedAt: new Date().toISOString(),
+      };
+      await submitClientPortalPayment(bookingId, input.workspaceId, sub, snap);
+    }
+
+    return {
+      booking: newBooking,
+      invoice: newInvoice,
+      studioSettings: updatedData.studioSettings,
+      savedToDatabase: true,
+    };
+  }
+
+  return {
+    booking: newBooking,
+    invoice: newInvoice,
+    studioSettings: currentData.studioSettings,
+    savedToDatabase: false,
+  };
 }
 
 export function subscribeWorkspaceRealtime(

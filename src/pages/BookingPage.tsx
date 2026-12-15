@@ -14,6 +14,7 @@ import {
   Clock,
   Link2,
   Check,
+  ClipboardList,
   X,
 } from 'lucide-react';
 import type {
@@ -87,6 +88,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Semua');
   const [copiedPortalId, setCopiedPortalId] = useState<string | null>(null);
+  const [copiedOrderForm, setCopiedOrderForm] = useState(false);
 
   const [calYear, setCalYear] = useState(2026);
   const [calMonth, setCalMonth] = useState(11);
@@ -242,18 +244,47 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     setTimeout(() => setCopiedPortalId(null), 2000);
   };
 
+  const handleCopyOrderFormLink = async () => {
+    const wsPart =
+      workspaceId && workspaceId !== 'lekas-rindu-main'
+        ? `&ws=${encodeURIComponent(workspaceId)}`
+        : '';
+    const url = `${window.location.origin}/?order=new${wsPart}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedOrderForm(true);
+    setTimeout(() => setCopiedOrderForm(false), 2500);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-[#1B365D]">
-            Booking & Kalender Jadwal
+            Booking &amp; Kalender Jadwal
           </h2>
           <p className="text-xs text-[#64748B]">
-            Kelola agenda pemotretan lengkap dengan deteksi bentrok jadwal & sumber client
+            Kelola agenda pemotretan, deteksi bentrok jadwal, &amp; bagikan link form booking client
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={handleCopyOrderFormLink}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#1B365D] bg-white text-[#1B365D] hover:bg-[#1B365D]/5 text-xs font-bold shadow-sm"
+            title="Kirim link ini agar client mengisi sendiri data booking & invoice"
+          >
+            {copiedOrderForm ? (
+              <>
+                <Check className="w-4 h-4 text-emerald-600" />
+                <span>Link Form Disalin!</span>
+              </>
+            ) : (
+              <>
+                <ClipboardList className="w-4 h-4" />
+                <span>Salin Link Form Booking Client</span>
+              </>
+            )}
+          </button>
+
           <div className="inline-flex rounded-xl bg-white border border-[#E2E8F0] p-1">
             <button
               onClick={() => setViewMode('calendar')}
@@ -404,9 +435,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
           <table className="w-full text-left border-collapse min-w-[880px]">
             <thead>
               <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                <th className="py-3.5 px-4">Tanggal & Jam</th>
-                <th className="py-3.5 px-4">Client & Sumber</th>
-                <th className="py-3.5 px-4">Paket & Lokasi</th>
+                <th className="py-3.5 px-4">Tanggal &amp; Jam</th>
+                <th className="py-3.5 px-4">Client &amp; Sumber</th>
+                <th className="py-3.5 px-4">Paket &amp; Lokasi</th>
                 <th className="py-3.5 px-4">Kru Bertugas</th>
                 <th className="py-3.5 px-4 text-right">Aksi</th>
               </tr>
@@ -699,7 +730,6 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                 </select>
               </div>
 
-              {/* Sumber Client & Komisi Referral */}
               <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-[#334155] mb-1">
