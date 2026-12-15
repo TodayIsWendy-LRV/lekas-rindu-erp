@@ -192,13 +192,13 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   const mainPrice = selectedMainPkg ? selectedMainPkg.price : customPkgPrice;
   const addonsTotal = selectedAddons.reduce((s, a) => s + a.price, 0);
   const grandTotal = mainPrice + addonsTotal;
-  const minDp30 = Math.round(grandTotal * 0.3);
+  const minDp50 = Math.round(grandTotal * 0.5);
 
   useEffect(() => {
-    if (minDp30 > 0 && dpAmount === 0) {
-      setDpAmount(minDp30);
+    if (minDp50 > 0 && dpAmount === 0) {
+      setDpAmount(minDp50);
     }
-  }, [minDp30]);
+  }, [minDp50]);
 
   const dateConflicts = useMemo(() => {
     if (!date) return [];
@@ -272,7 +272,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
         dpSubmission:
           payDpNow && dpReceiptUrl
             ? {
-                amount: dpAmount || minDp30,
+                amount: dpAmount || minDp50,
                 method: dpMethod,
                 senderName: dpSenderName || clientName,
                 date: getTodayISO(),
@@ -841,9 +841,9 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
                 <p className="text-2xl font-extrabold tabular-nums">{formatRupiah(grandTotal)}</p>
               </div>
               <div className="text-left sm:text-right">
-                <p className="text-[11px] text-slate-200">Minimal DP 30% untuk Kunci Tanggal</p>
+                <p className="text-[11px] text-slate-200">Minimal DP 50% untuk Kunci Tanggal</p>
                 <p className="text-base font-extrabold text-emerald-300 tabular-nums">
-                  {formatRupiah(minDp30)}
+                  {formatRupiah(minDp50)}
                 </p>
               </div>
             </div>

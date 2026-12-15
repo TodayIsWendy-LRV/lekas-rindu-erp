@@ -13,7 +13,7 @@ export const DEFAULT_APP_DATA: AppData = {
     bankAccountHolder: 'LEKAS RINDU KREATIF',
     signatureDataUrl: '',
     termsAndConditions:
-      '1. Booking dianggap sah setelah pembayaran Down Payment (DP) minimal 30% diterima dan tidak dapat dikembalikan (Non-Refundable) apabila terjadi pembatalan sepihak oleh Client.\n2. Pelunasan wajib dilakukan selambat-lambatnya H-3 sebelum hari pemotretan.\n3. Penambahan jam kerja (Overtime) di luar kesepakatan paket dikenakan biaya Rp 500.000/jam untuk tim foto & video.\n4. Batas revisi editing warna/seleksi maksimal 2 (dua) kali dalam kurun waktu 7 hari setelah preview dikirim.\n5. LEKAS RINDU menyimpan file master backup selama 3 (tiga) bulan sejak link Google Drive diserahkan kepada Client.',
+      '1. Booking dianggap sah setelah pembayaran Down Payment (DP) 50% diterima dan tidak dapat dikembalikan (Non-Refundable) apabila terjadi pembatalan sepihak oleh Client.\n2. Pelunasan wajib dilakukan selambat-lambatnya H-3 sebelum hari pemotretan.\n3. Penambahan jam kerja (Overtime) di luar kesepakatan paket dikenakan biaya Rp 500.000/jam untuk tim foto & video.\n4. Batas revisi editing warna/seleksi maksimal 2 (dua) kali dalam kurun waktu 7 hari setelah preview dikirim.\n5. LEKAS RINDU menyimpan file master backup selama 3 (tiga) bulan sejak link Google Drive diserahkan kepada Client.',
   },
   clients: [
     {
@@ -435,7 +435,7 @@ export const DEFAULT_APP_DATA: AppData = {
       discount: 1000000,
       status: 'Lunas',
       payments: [
-        { id: 'pay-7', label: 'DP 30%', amount: 6000000, date: '2026-09-12', method: 'Transfer BCA' },
+        { id: 'pay-7', label: 'DP 50%', amount: 6000000, date: '2026-09-12', method: 'Transfer BCA' },
         { id: 'pay-8', label: 'Termin 2', amount: 7000000, date: '2026-10-28', method: 'Transfer BCA' },
         { id: 'pay-9', label: 'Pelunasan', amount: 6000000, date: '2026-11-24', method: 'Transfer BCA' },
       ],
