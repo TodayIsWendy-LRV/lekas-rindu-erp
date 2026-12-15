@@ -828,6 +828,7 @@ function AdminWorkspace() {
                 packages={data.packages}
                 bookings={data.bookings}
                 clients={data.clients}
+                workspaceId={sbConfig.workspaceId}
                 onSaveDoc={handleSaveDoc}
                 onDeleteDoc={handleDeleteDoc}
                 onConvertToInvoice={handleConvertToInvoice}

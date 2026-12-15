@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -12,12 +12,16 @@ import {
   Eye,
   Download,
   Paperclip,
+  CheckCircle2,
+  RefreshCw,
+  Bell,
   X,
 } from 'lucide-react';
 import type {
   BillingDoc,
   Booking,
   Client,
+  ClientPaymentSubmission,
   DocStatus,
   EventCategory,
   LineItem,
@@ -34,12 +38,18 @@ import {
   getStatusBadgeClass,
   getTodayISO,
 } from '../utils/formatters';
+import {
+  fetchPendingPortalConfirmations,
+  isSupabaseConfigured,
+  removePortalConfirmation,
+} from '../utils/supabaseSync';
 
 interface BillingPageProps {
   docs: BillingDoc[];
   packages: PackageItem[];
   bookings: Booking[];
   clients: Client[];
+  workspaceId?: string;
   onSaveDoc: (doc: BillingDoc, isNew: boolean) => void;
   onDeleteDoc: (id: string) => void;
   onConvertToInvoice: (quo: BillingDoc) => void;
@@ -90,6 +100,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
   packages,
   bookings,
   clients,
+  workspaceId,
   onSaveDoc,
   onDeleteDoc,
   onConvertToInvoice,
@@ -139,11 +150,32 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     payment: PaymentRecord;
   } | null>(null);
 
+  const [pendingConfirmations, setPendingConfirmations] = useState<ClientPaymentSubmission[]>([]);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const hasSupabase = isSupabaseConfigured();
+
   const newReceiptInputRef = useRef<HTMLInputElement>(null);
   const replaceReceiptInputRef = useRef<HTMLInputElement>(null);
   const [replaceTargetPayId, setReplaceTargetPayId] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  const loadPendingConfirmations = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    try {
+      setPendingLoading(true);
+      const list = await fetchPendingPortalConfirmations(workspaceId || 'lekas-rindu-main');
+      setPendingConfirmations(list);
+    } catch {
+      // ignore silent fetch failure
+    } finally {
+      setPendingLoading(false);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void loadPendingConfirmations();
+  }, [loadPendingConfirmations]);
+
+  useEffect(() => {
     if (triggerNewQuo) {
       openCreateModal('Quotation');
       onConsumeTrigger?.();
@@ -331,18 +363,72 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     onSaveDoc({ ...updatedDoc, status: nextStatus }, false);
   };
 
+  const handleApprovePortalConfirmation = async (sub: ClientPaymentSubmission) => {
+    const targetDoc =
+      docs.find((d) => sub.docNumber && d.docNumber === sub.docNumber && d.type === 'Invoice') ||
+      docs.find((d) => d.bookingId === sub.bookingId && d.type === 'Invoice') ||
+      docs.find(
+        (d) =>
+          d.clientName.toLowerCase() === sub.clientName.toLowerCase() && d.type === 'Invoice'
+      );
+
+    if (!targetDoc) {
+      alert(
+        `Invoice untuk ${sub.clientName} belum ditemukan. Jika dokumen masih berbentuk Quotation, konversi ke Invoice terlebih dahulu lalu klik Verifikasi.`
+      );
+      return;
+    }
+
+    const newPayment: PaymentRecord = {
+      id: generateId('pay'),
+      label: sub.label,
+      amount: sub.amount,
+      date: sub.date,
+      method: sub.method,
+      notes: `Pengirim: ${sub.senderName}${sub.notes ? ` • ${sub.notes}` : ''}`,
+      receiptDataUrl: sub.receiptDataUrl,
+      receiptFileName: sub.receiptFileName,
+    };
+
+    const updatedPayments = [...targetDoc.payments, newPayment];
+    const updatedDoc: BillingDoc = { ...targetDoc, payments: updatedPayments };
+    const { remaining, paid } = calculateDocTotals(updatedDoc);
+    const nextStatus: DocStatus =
+      remaining === 0 ? 'Lunas' : paid > 0 ? 'DP Masuk' : targetDoc.status;
+
+    onSaveDoc({ ...updatedDoc, status: nextStatus }, false);
+    await removePortalConfirmation(sub.bookingId, workspaceId || 'lekas-rindu-main', sub.id);
+    setPendingConfirmations((prev) => prev.filter((item) => item.id !== sub.id));
+  };
+
+  const handleRejectPortalConfirmation = async (sub: ClientPaymentSubmission) => {
+    if (!window.confirm(`Hapus konfirmasi pembayaran dari ${sub.clientName}?`)) return;
+    await removePortalConfirmation(sub.bookingId, workspaceId || 'lekas-rindu-main', sub.id);
+    setPendingConfirmations((prev) => prev.filter((item) => item.id !== sub.id));
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-[#1B365D]">
-            Quotation & Invoice Otomatis
+            Quotation &amp; Invoice Otomatis
           </h2>
           <p className="text-xs text-[#64748B]">
-            Buat penawaran, konversi satu klik ke invoice, catat termin DP &amp; upload bukti resi transfer
+            Buat penawaran, konversi satu klik ke invoice, catat termin DP &amp; verifikasi resi transfer
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {hasSupabase && (
+            <button
+              onClick={loadPendingConfirmations}
+              disabled={pendingLoading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-white text-[#334155] hover:border-[#1B365D] text-xs font-bold"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${pendingLoading ? 'animate-spin' : ''}`} />
+              <span>Cek Konfirmasi Portal</span>
+            </button>
+          )}
           <button
             onClick={() => openCreateModal('Quotation')}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#1B365D] text-[#1B365D] hover:bg-[#1B365D]/5 text-xs font-bold"
@@ -359,6 +445,94 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Notifikasi Konfirmasi Pembayaran dari Portal Client */}
+      {pendingConfirmations.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-900">
+              <Bell className="w-4 h-4 text-amber-600" />
+              <h3 className="text-sm font-extrabold">
+                Konfirmasi Pembayaran Baru dari Portal Client ({pendingConfirmations.length})
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold text-amber-800">
+              Periksa bukti resi lalu klik Verifikasi
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingConfirmations.map((sub) => (
+              <div
+                key={sub.id}
+                className="bg-white rounded-xl border border-amber-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-extrabold text-[#1E293B]">{sub.clientName}</span>
+                    {sub.docNumber && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#1B365D]/10 text-[#1B365D] text-[11px] font-bold">
+                        {sub.docNumber}
+                      </span>
+                    )}
+                    <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                      {formatRupiah(sub.amount)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#64748B]">
+                    {sub.label} • {formatDateID(sub.date)} • {sub.method} • Pengirim:{' '}
+                    <span className="font-semibold text-[#334155]">{sub.senderName}</span>
+                  </p>
+                  {sub.notes && <p className="text-[11px] text-[#64748B]">Catatan: {sub.notes}</p>}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {sub.receiptDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewReceipt({
+                          docNumber: sub.docNumber || 'Portal',
+                          clientName: sub.clientName,
+                          payment: {
+                            id: sub.id,
+                            label: sub.label,
+                            amount: sub.amount,
+                            date: sub.date,
+                            method: sub.method,
+                            receiptDataUrl: sub.receiptDataUrl,
+                            receiptFileName: sub.receiptFileName,
+                          },
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#1B365D] text-[#1B365D] text-xs font-bold hover:bg-[#1B365D]/5"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Lihat Resi</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleApprovePortalConfirmation(sub)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Verifikasi &amp; Catat</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRejectPortalConfirmation(sub)}
+                    className="p-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100"
+                    title="Hapus Konfirmasi"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-1">
@@ -998,7 +1172,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   </select>
                 </div>
 
-                {/* Upload Bukti Resi Transfer */}
                 <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1] flex items-center justify-between gap-3">
                   <input
                     ref={newReceiptInputRef}
@@ -1061,7 +1234,6 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         </div>
       )}
 
-      {/* Modal Pratinjau Bukti Resi Transfer */}
       {previewReceipt && previewReceipt.payment.receiptDataUrl && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-lg overflow-hidden">

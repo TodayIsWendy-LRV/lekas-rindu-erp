@@ -241,6 +241,22 @@ export interface WhatsAppPayload {
   gdriveLink?: string;
 }
 
+export interface ClientPaymentSubmission {
+  id: string;
+  bookingId: string;
+  clientName: string;
+  docNumber?: string;
+  label: string;
+  amount: number;
+  date: string;
+  method: string;
+  senderName: string;
+  notes?: string;
+  receiptDataUrl?: string;
+  receiptFileName?: string;
+  submittedAt: string;
+}
+
 export interface ClientPortalSnapshot {
   studioName: string;
   studioTagline: string;
@@ -265,4 +281,5 @@ export interface ClientPortalSnapshot {
   remainingAmount: number;
   paymentStatus?: string;
   payments: PaymentRecord[];
+  pendingConfirmations?: ClientPaymentSubmission[];
 }

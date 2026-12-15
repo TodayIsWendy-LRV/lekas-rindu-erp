@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppData, ClientPortalSnapshot } from '../types';
+import type { AppData, ClientPaymentSubmission, ClientPortalSnapshot } from '../types';
 import { buildPortalSnapshot } from './portalHelper';
 
 export interface SupabaseConfig {
@@ -106,14 +106,32 @@ export async function pushWorkspaceData(
   });
   if (error) throw new Error(error.message);
 
-  // Sinkronkan juga snapshot publik untuk seluruh link Portal Client
   if (appData.bookings.length > 0) {
-    const portalRows = appData.bookings.map((b) => ({
-      id: b.id,
-      workspace_id: workspaceId,
-      snapshot: buildPortalSnapshot(b, appData.billingDocs, appData.studioSettings),
-      updated_at: new Date().toISOString(),
-    }));
+    const { data: existingPortals } = await client
+      .from('client_portals')
+      .select('id, snapshot')
+      .eq('workspace_id', workspaceId);
+
+    const pendingByBooking: Record<string, ClientPaymentSubmission[]> = {};
+    (existingPortals || []).forEach((row) => {
+      const snap = row.snapshot as ClientPortalSnapshot | undefined;
+      if (snap?.pendingConfirmations && snap.pendingConfirmations.length > 0) {
+        pendingByBooking[row.id] = snap.pendingConfirmations;
+      }
+    });
+
+    const portalRows = appData.bookings.map((b) => {
+      const snap = buildPortalSnapshot(b, appData.billingDocs, appData.studioSettings);
+      if (pendingByBooking[b.id]) {
+        snap.pendingConfirmations = pendingByBooking[b.id];
+      }
+      return {
+        id: b.id,
+        workspace_id: workspaceId,
+        snapshot: snap,
+        updated_at: new Date().toISOString(),
+      };
+    });
     await client.from('client_portals').upsert(portalRows);
   }
 }
@@ -133,6 +151,90 @@ export async function fetchLivePortalSnapshot(
     .maybeSingle();
   if (error || !data) return null;
   return data.snapshot as ClientPortalSnapshot;
+}
+
+export async function submitClientPortalPayment(
+  bookingId: string,
+  workspaceId: string,
+  submission: ClientPaymentSubmission,
+  fallbackSnapshot: ClientPortalSnapshot
+): Promise<boolean> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) return false;
+  const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+
+  const { data: existing } = await client
+    .from('client_portals')
+    .select('snapshot')
+    .eq('id', bookingId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
+  const baseSnap: ClientPortalSnapshot =
+    (existing?.snapshot as ClientPortalSnapshot) || fallbackSnapshot;
+  const currentPending = baseSnap.pendingConfirmations || [];
+  const updatedSnap: ClientPortalSnapshot = {
+    ...baseSnap,
+    pendingConfirmations: [submission, ...currentPending],
+  };
+
+  const { error } = await client.from('client_portals').upsert({
+    id: bookingId,
+    workspace_id: workspaceId,
+    snapshot: updatedSnap,
+    updated_at: new Date().toISOString(),
+  });
+  return !error;
+}
+
+export async function fetchPendingPortalConfirmations(
+  workspaceId: string
+): Promise<ClientPaymentSubmission[]> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) return [];
+  const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+  const { data, error } = await client
+    .from('client_portals')
+    .select('id, snapshot')
+    .eq('workspace_id', workspaceId);
+
+  if (error || !data) return [];
+  const all: ClientPaymentSubmission[] = [];
+  data.forEach((row) => {
+    const snap = row.snapshot as ClientPortalSnapshot | undefined;
+    if (snap?.pendingConfirmations && snap.pendingConfirmations.length > 0) {
+      snap.pendingConfirmations.forEach((sub) => {
+        all.push({ ...sub, bookingId: sub.bookingId || row.id });
+      });
+    }
+  });
+  return all.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+}
+
+export async function removePortalConfirmation(
+  bookingId: string,
+  workspaceId: string,
+  submissionId: string
+): Promise<void> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) return;
+  const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+  const { data } = await client
+    .from('client_portals')
+    .select('snapshot')
+    .eq('id', bookingId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
+  if (!data?.snapshot) return;
+  const snap = data.snapshot as ClientPortalSnapshot;
+  const filtered = (snap.pendingConfirmations || []).filter((s) => s.id !== submissionId);
+  await client.from('client_portals').upsert({
+    id: bookingId,
+    workspace_id: workspaceId,
+    snapshot: { ...snap, pendingConfirmations: filtered },
+    updated_at: new Date().toISOString(),
+  });
 }
 
 export function subscribeWorkspaceRealtime(
