@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -8,6 +8,10 @@ import {
   MessageCircle,
   Edit2,
   Trash2,
+  Upload,
+  Eye,
+  Download,
+  Paperclip,
   X,
 } from 'lucide-react';
 import type {
@@ -43,6 +47,42 @@ interface BillingPageProps {
   onOpenWA: (payload: WhatsAppPayload) => void;
   triggerNewQuo?: boolean;
   onConsumeTrigger?: () => void;
+}
+
+function compressReceiptImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file resi.'));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      if (!file.type.startsWith('image/')) {
+        resolve(rawUrl);
+        return;
+      }
+      const img = new window.Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const maxW = 1000;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export const BillingPage: React.FC<BillingPageProps> = ({
@@ -89,7 +129,19 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     date: getTodayISO(),
     method: 'Transfer Bank Jago',
     notes: '',
+    receiptDataUrl: '',
+    receiptFileName: '',
   });
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [previewReceipt, setPreviewReceipt] = useState<{
+    docNumber: string;
+    clientName: string;
+    payment: PaymentRecord;
+  } | null>(null);
+
+  const newReceiptInputRef = useRef<HTMLInputElement>(null);
+  const replaceReceiptInputRef = useRef<HTMLInputElement>(null);
+  const [replaceTargetPayId, setReplaceTargetPayId] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (triggerNewQuo) {
@@ -186,13 +238,66 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
   const payModalDoc = docs.find((d) => d.id === payModalDocId) || null;
 
+  const handleSelectNewReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Ukuran file maksimal 10 MB.');
+      return;
+    }
+    try {
+      setUploadingReceipt(true);
+      const dataUrl = await compressReceiptImage(file);
+      setPayForm((prev) => ({
+        ...prev,
+        receiptDataUrl: dataUrl,
+        receiptFileName: file.name,
+      }));
+    } catch {
+      alert('Gagal memproses gambar bukti transfer.');
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
+
+  const handleReplaceExistingReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !payModalDoc || !replaceTargetPayId) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Ukuran file maksimal 10 MB.');
+      return;
+    }
+    try {
+      setUploadingReceipt(true);
+      const dataUrl = await compressReceiptImage(file);
+      const updatedPayments = payModalDoc.payments.map((p) =>
+        p.id === replaceTargetPayId
+          ? { ...p, receiptDataUrl: dataUrl, receiptFileName: file.name }
+          : p
+      );
+      onSaveDoc({ ...payModalDoc, payments: updatedPayments }, false);
+    } catch {
+      alert('Gagal mengunggah bukti resi transfer.');
+    } finally {
+      setUploadingReceipt(false);
+      setReplaceTargetPayId(null);
+    }
+  };
+
   const handleAddPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!payModalDoc || payForm.amount <= 0) return;
 
     const newPayment: PaymentRecord = {
       id: generateId('pay'),
-      ...payForm,
+      label: payForm.label,
+      amount: payForm.amount,
+      date: payForm.date,
+      method: payForm.method,
+      notes: payForm.notes,
+      receiptDataUrl: payForm.receiptDataUrl || undefined,
+      receiptFileName: payForm.receiptFileName || undefined,
     };
     const updatedPayments = [...payModalDoc.payments, newPayment];
     const updatedDoc: BillingDoc = { ...payModalDoc, payments: updatedPayments };
@@ -203,12 +308,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     else if (paid > 0) nextStatus = 'DP Masuk';
 
     onSaveDoc({ ...updatedDoc, status: nextStatus }, false);
+    if (newReceiptInputRef.current) newReceiptInputRef.current.value = '';
     setPayForm({
       label: remaining > 0 ? 'Pelunasan' : 'Termin Tambahan',
       amount: remaining,
       date: getTodayISO(),
       method: 'Transfer Bank Jago',
       notes: '',
+      receiptDataUrl: '',
+      receiptFileName: '',
     });
   };
 
@@ -231,7 +339,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
             Quotation & Invoice Otomatis
           </h2>
           <p className="text-xs text-[#64748B]">
-            Buat penawaran, konversi satu klik ke invoice, catat termin DP & cetak PDF A4
+            Buat penawaran, konversi satu klik ke invoice, catat termin DP &amp; upload bukti resi transfer
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -298,7 +406,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           <thead>
             <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
               <th className="py-3.5 px-4">No. Dokumen</th>
-              <th className="py-3.5 px-4">Client & Acara</th>
+              <th className="py-3.5 px-4">Client &amp; Acara</th>
               <th className="py-3.5 px-4 text-right">Total Tagihan</th>
               <th className="py-3.5 px-4 text-right">Dibayar / Sisa</th>
               <th className="py-3.5 px-4">Status</th>
@@ -308,6 +416,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           <tbody className="divide-y divide-[#E2E8F0] text-sm">
             {filteredDocs.map((doc) => {
               const { total, paid, remaining } = calculateDocTotals(doc);
+              const receiptCount = doc.payments.filter((p) => Boolean(p.receiptDataUrl)).length;
               return (
                 <tr key={doc.id} className="hover:bg-[#F8FAFC]">
                   <td className="py-3.5 px-4">
@@ -336,6 +445,11 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                         <p className="text-xs font-semibold text-[#B91C1C]">
                           Sisa: {formatRupiah(remaining)}
                         </p>
+                        {receiptCount > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1B365D] mt-0.5">
+                            <Paperclip className="w-3 h-3" /> {receiptCount} Bukti Resi
+                          </span>
+                        )}
                       </div>
                     ) : (
                       <span className="text-xs text-[#64748B]">Penawaran</span>
@@ -372,10 +486,12 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                               date: getTodayISO(),
                               method: 'Transfer Bank Jago',
                               notes: '',
+                              receiptDataUrl: '',
+                              receiptFileName: '',
                             });
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold hover:bg-amber-100"
-                          title="Catat DP / Pelunasan"
+                          title="Catat DP / Pelunasan & Resi"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
                           <span>Termin</span>
@@ -577,7 +693,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <label className="text-xs font-bold text-[#1B365D]">
-                    Rincian Paket & Add-On
+                    Rincian Paket &amp; Add-On
                   </label>
                   <select
                     value=""
@@ -721,7 +837,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
       {payModalDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-lg overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-sm">Manajemen Termin — {payModalDoc.docNumber}</h3>
@@ -732,7 +848,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-6 overflow-y-auto space-y-5">
               {(() => {
                 const { total, paid, remaining } = calculateDocTotals(payModalDoc);
                 return (
@@ -759,15 +875,23 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 );
               })()}
 
-              <div className="space-y-2 max-h-40 overflow-y-auto">
-                <p className="text-xs font-bold text-[#334155]">Riwayat Pembayaran</p>
+              <input
+                ref={replaceReceiptInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleReplaceExistingReceipt}
+                className="hidden"
+              />
+
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                <p className="text-xs font-bold text-[#334155]">Riwayat Pembayaran &amp; Bukti Resi</p>
                 {payModalDoc.payments.length === 0 ? (
                   <p className="text-xs text-[#64748B]">Belum ada pembayaran tercatat.</p>
                 ) : (
                   payModalDoc.payments.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between p-2.5 rounded-lg border border-[#E2E8F0] text-xs"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-[#E2E8F0] text-xs"
                     >
                       <div>
                         <p className="font-bold text-[#1E293B]">{p.label}</p>
@@ -775,13 +899,54 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                           {formatDateID(p.date)} • {p.method}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <span className="font-bold text-emerald-700 tabular-nums">
                           {formatRupiah(p.amount)}
                         </span>
+                        {p.receiptDataUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewReceipt({
+                                  docNumber: payModalDoc.docNumber,
+                                  clientName: payModalDoc.clientName,
+                                  payment: p,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D]/10 text-[#1B365D] font-bold hover:bg-[#1B365D]/20"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Lihat Resi</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplaceTargetPayId(p.id);
+                                replaceReceiptInputRef.current?.click();
+                              }}
+                              className="px-2 py-1 rounded-lg border border-[#E2E8F0] text-[#475569] font-semibold hover:bg-slate-50"
+                            >
+                              Ganti
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplaceTargetPayId(p.id);
+                              replaceReceiptInputRef.current?.click();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-[#1B365D] text-[#1B365D] font-bold hover:bg-[#1B365D]/5"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>+ Upload Resi</span>
+                          </button>
+                        )}
                         <button
+                          type="button"
                           onClick={() => handleRemovePayment(p.id)}
-                          className="text-rose-600 hover:text-rose-800"
+                          className="text-rose-600 hover:text-rose-800 p-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -832,13 +997,113 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                     <option value="Cash">Cash</option>
                   </select>
                 </div>
+
+                {/* Upload Bukti Resi Transfer */}
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1] flex items-center justify-between gap-3">
+                  <input
+                    ref={newReceiptInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSelectNewReceipt}
+                    className="hidden"
+                  />
+                  {payForm.receiptDataUrl ? (
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <img
+                        src={payForm.receiptDataUrl}
+                        alt="Preview Resi"
+                        className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0] shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#1B365D] truncate">
+                          {payForm.receiptFileName || 'Bukti Resi Siap Disimpan'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (newReceiptInputRef.current) newReceiptInputRef.current.value = '';
+                            setPayForm({ ...payForm, receiptDataUrl: '', receiptFileName: '' });
+                          }}
+                          className="text-[11px] font-semibold text-rose-600 hover:underline"
+                        >
+                          Hapus Foto Resi
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between w-full gap-2">
+                      <span className="text-xs text-[#64748B]">
+                        Lampirkan screenshot / foto resi transfer (opsional)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={uploadingReceipt}
+                        onClick={() => newReceiptInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-bold text-[#1B365D] hover:border-[#1B365D] shrink-0"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingReceipt ? 'Memproses...' : 'Pilih Foto Resi'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
+                  disabled={uploadingReceipt}
+                  className="w-full py-2.5 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744] disabled:opacity-50"
                 >
                   + Simpan Pembayaran Termin
                 </button>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pratinjau Bukti Resi Transfer */}
+      {previewReceipt && previewReceipt.payment.receiptDataUrl && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 bg-[#1B365D] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">
+                  Bukti Resi — {previewReceipt.payment.label} ({previewReceipt.docNumber})
+                </h3>
+                <p className="text-xs text-slate-200">
+                  {previewReceipt.clientName} • {formatDateID(previewReceipt.payment.date)} •{' '}
+                  {previewReceipt.payment.method} • {formatRupiah(previewReceipt.payment.amount)}
+                </p>
+              </div>
+              <button
+                onClick={() => setPreviewReceipt(null)}
+                className="p-1 rounded-lg hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 bg-[#F8FAFC] flex justify-center">
+              <img
+                src={previewReceipt.payment.receiptDataUrl}
+                alt="Bukti Resi Transfer"
+                className="max-h-[65vh] object-contain rounded-xl border border-[#E2E8F0] bg-white"
+              />
+            </div>
+            <div className="px-5 py-3.5 border-t border-[#E2E8F0] flex justify-end gap-2 bg-white">
+              <a
+                href={previewReceipt.payment.receiptDataUrl}
+                download={`Resi-${previewReceipt.docNumber}-${previewReceipt.payment.label}.jpg`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Resi</span>
+              </a>
+              <button
+                onClick={() => setPreviewReceipt(null)}
+                className="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold text-[#334155]"
+              >
+                Tutup
+              </button>
             </div>
           </div>
         </div>

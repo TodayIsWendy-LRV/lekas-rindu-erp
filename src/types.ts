@@ -124,6 +124,8 @@ export interface PaymentRecord {
   date: string;
   method: string;
   notes?: string;
+  receiptDataUrl?: string;
+  receiptFileName?: string;
 }
 
 export interface BillingDoc {

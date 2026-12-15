@@ -15,10 +15,12 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
   onClose,
 }) => {
   const [logoError, setLogoError] = useState(false);
+  const [includeReceipts, setIncludeReceipts] = useState(false);
 
   if (!doc) return null;
 
   const { subtotal, discount, total, paid, remaining } = calculateDocTotals(doc);
+  const paymentsWithReceipts = doc.payments.filter((p) => Boolean(p.receiptDataUrl));
 
   const stampLabel =
     doc.type === 'Quotation'
@@ -40,14 +42,25 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm overflow-y-auto print:static print:bg-white print:p-0 print:overflow-visible">
-      <div className="sticky top-0 z-20 bg-[#1B365D] text-white px-6 py-3 flex items-center justify-between shadow-md print:hidden">
+      <div className="sticky top-0 z-20 bg-[#1B365D] text-white px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md print:hidden">
         <div>
           <p className="text-sm font-bold">Pratinjau Dokumen A4 — {doc.docNumber}</p>
           <p className="text-xs text-slate-200">
             Siap dicetak atau disimpan sebagai PDF melalui dialog browser
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {paymentsWithReceipts.length > 0 && (
+            <label className="inline-flex items-center gap-2 text-xs font-semibold bg-white/10 px-3 py-2 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeReceipts}
+                onChange={(e) => setIncludeReceipts(e.target.checked)}
+                className="rounded"
+              />
+              <span>Lampirkan Bukti Resi ({paymentsWithReceipts.length})</span>
+            </label>
+          )}
           <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-[#1B365D] text-xs font-bold hover:bg-slate-100 shadow-sm"
@@ -225,6 +238,11 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
                     <span className="text-[#64748B] ml-2">
                       ({formatDateID(p.date)} • {p.method})
                     </span>
+                    {p.receiptDataUrl && (
+                      <span className="ml-1.5 text-[10px] font-bold text-emerald-700">
+                        ✓ Resi
+                      </span>
+                    )}
                   </div>
                   <span className="font-bold text-emerald-700 tabular-nums">
                     {formatRupiah(p.amount)}
@@ -265,6 +283,34 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
             </p>
           </div>
         </div>
+
+        {includeReceipts && paymentsWithReceipts.length > 0 && (
+          <div className="mt-8 pt-6 border-t-2 border-dashed border-[#CBD5E1]">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#1B365D] mb-4">
+              Lampiran Bukti Resi Transfer ({doc.docNumber})
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {paymentsWithReceipts.map((p) => (
+                <div
+                  key={p.id}
+                  className="border border-[#E2E8F0] rounded-xl p-3 bg-[#F8FAFC] break-inside-avoid"
+                >
+                  <p className="text-xs font-bold text-[#1B365D]">
+                    {p.label} — {formatRupiah(p.amount)}
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mb-2">
+                    {formatDateID(p.date)} • {p.method}
+                  </p>
+                  <img
+                    src={p.receiptDataUrl}
+                    alt={`Resi ${p.label}`}
+                    className="w-full max-h-64 object-contain rounded-lg bg-white border border-[#E2E8F0]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
