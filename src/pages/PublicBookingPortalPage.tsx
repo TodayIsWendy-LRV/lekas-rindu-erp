@@ -110,7 +110,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   const [bookedSlots, setBookedSlots] = useState<BookedSlotInfo[]>([]);
   const [logoError, setLogoError] = useState(false);
 
-  // Form State
   const [clientName, setClientName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [instagram, setInstagram] = useState('');
@@ -131,7 +130,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   const [notes, setNotes] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
 
-  // Optional DP Upload
   const [payDpNow, setPayDpNow] = useState(false);
   const [dpAmount, setDpAmount] = useState(0);
   const [dpMethod, setDpMethod] = useState('Transfer Bank Jago');
@@ -184,7 +182,12 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   );
 
   const selectedMainPkg = mainPackages.find((p) => p.id === mainPackageId) || null;
-  const selectedAddons = addonPackages.filter((a) => selectedAddonIds.includes(a.id));
+  const isLockedSinglePackage = Boolean(
+    preselectedPackageId && selectedMainPkg && selectedMainPkg.id === preselectedPackageId
+  );
+  const selectedAddons = isLockedSinglePackage
+    ? []
+    : addonPackages.filter((a) => selectedAddonIds.includes(a.id));
 
   const mainPrice = selectedMainPkg ? selectedMainPkg.price : customPkgPrice;
   const addonsTotal = selectedAddons.reduce((s, a) => s + a.price, 0);
@@ -438,7 +441,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] py-8 px-4">
       <div className="max-w-3xl mx-auto space-y-6">
-        {/* Header Studio */}
         <div className="rounded-2xl bg-[#1B365D] text-white p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
@@ -489,7 +491,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
         )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* 1. Data Client */}
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D]">1. Data Client / Pasangan</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -557,10 +558,10 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
               </div>
               <div>
                 <label className="block text-xs font-bold text-[#334155] mb-1">
-                  Nama WO / Pemberi Referral (Jika ada)
+                  Nama WO (Jika ada)
                 </label>
                 <input
-                  placeholder="Opsional"
+                  placeholder="Opsional — mempermudah koordinasi acara"
                   value={referralPartner}
                   onChange={(e) => setReferralPartner(e.target.value)}
                   className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
@@ -569,7 +570,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
             </div>
           </div>
 
-          {/* 2. Jadwal & Lokasi */}
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
               <CalendarDays className="w-4 h-4" />
@@ -666,110 +666,153 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
             </div>
           </div>
 
-          {/* 3. Pilih Paket & Add-On */}
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
               <Package className="w-4 h-4" />
-              <span>3. Pilihan Paket Dokumentasi &amp; Add-On</span>
+              <span>
+                {isLockedSinglePackage
+                  ? '3. Detail Paket Dokumentasi Anda'
+                  : '3. Pilihan Paket Dokumentasi & Add-On'}
+              </span>
             </h2>
 
-            {mainPackages.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {mainPackages.map((pkg) => {
-                  const active = mainPackageId === pkg.id;
-                  return (
-                    <button
-                      type="button"
-                      key={pkg.id}
-                      onClick={() => {
-                        setMainPackageId(pkg.id);
-                        if (pkg.category !== 'Semua') setCategory(pkg.category);
-                      }}
-                      className={`text-left p-4 rounded-xl border transition-all ${
-                        active
-                          ? 'border-[#1B365D] bg-[#1B365D]/5 ring-2 ring-[#1B365D]/20'
-                          : 'border-[#E2E8F0] hover:border-[#1B365D]/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase text-[#64748B]">
-                          {pkg.category} • {pkg.workHours > 0 ? `${pkg.workHours} Jam` : 'Full Event'}
-                        </span>
-                        {active && <CheckCircle2 className="w-4 h-4 text-[#1B365D]" />}
-                      </div>
-                      <p className="text-sm font-extrabold text-[#1E293B] mt-1">{pkg.name}</p>
-                      <p className="text-base font-extrabold text-[#1B365D] mt-0.5 tabular-nums">
-                        {formatRupiah(pkg.price)}
-                      </p>
-                      <p className="text-[11px] text-[#64748B] mt-1.5 leading-relaxed">
-                        {pkg.description || pkg.editedPhotos}
-                      </p>
-                    </button>
-                  );
-                })}
+            {isLockedSinglePackage && selectedMainPkg ? (
+              <div className="p-5 rounded-xl border-2 border-[#1B365D] bg-[#1B365D]/5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B365D] text-white text-[10px] font-bold uppercase">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Paket Sesuai Konsultasi</span>
+                  </span>
+                  <span className="text-xs font-bold text-[#475569]">
+                    {selectedMainPkg.category} •{' '}
+                    {selectedMainPkg.workHours > 0
+                      ? `${selectedMainPkg.workHours} Jam Kerja`
+                      : 'Full Event'}{' '}
+                    • {selectedMainPkg.crewCount} Kru
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pt-1">
+                  <h3 className="text-lg font-extrabold text-[#1E293B]">
+                    {selectedMainPkg.name}
+                  </h3>
+                  <p className="text-xl font-extrabold text-[#1B365D] tabular-nums">
+                    {formatRupiah(selectedMainPkg.price)}
+                  </p>
+                </div>
+                {selectedMainPkg.description && (
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    {selectedMainPkg.description}
+                  </p>
+                )}
+                <div className="pt-2 border-t border-[#1B365D]/15 flex flex-wrap gap-3 text-[11px] font-semibold text-[#334155]">
+                  {selectedMainPkg.editedPhotos && <span>• {selectedMainPkg.editedPhotos}</span>}
+                  {selectedMainPkg.printDeliverables && (
+                    <span>• {selectedMainPkg.printDeliverables}</span>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                <div>
-                  <label className="block text-xs font-bold text-[#334155] mb-1">
-                    Nama Paket yang Dikonsultasikan *
-                  </label>
-                  <input
-                    required
-                    value={customPkgName}
-                    onChange={(e) => setCustomPkgName(e.target.value)}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#334155] mb-1">
-                    Harga Paket Kesepakatan (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={customPkgPrice}
-                    onChange={(e) => setCustomPkgPrice(Number(e.target.value) || 0)}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm tabular-nums"
-                  />
-                </div>
-              </div>
-            )}
-
-            {addonPackages.length > 0 && (
-              <div className="pt-2 space-y-2">
-                <p className="text-xs font-bold text-[#334155]">
-                  Layanan Tambahan / Add-On (Opsional):
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {addonPackages.map((ad) => {
-                    const checked = selectedAddonIds.includes(ad.id);
-                    return (
-                      <label
-                        key={ad.id}
-                        className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer text-xs ${
-                          checked
-                            ? 'border-[#1B365D] bg-[#1B365D]/5 font-bold'
-                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleAddon(ad.id)}
-                            className="rounded"
-                          />
-                          <span>{ad.name}</span>
-                        </div>
-                        <span className="text-[#1B365D] font-extrabold tabular-nums">
-                          +{formatRupiah(ad.price)}
-                        </span>
+              <>
+                {mainPackages.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {mainPackages.map((pkg) => {
+                      const active = mainPackageId === pkg.id;
+                      return (
+                        <button
+                          type="button"
+                          key={pkg.id}
+                          onClick={() => {
+                            setMainPackageId(pkg.id);
+                            if (pkg.category !== 'Semua') setCategory(pkg.category);
+                          }}
+                          className={`text-left p-4 rounded-xl border transition-all ${
+                            active
+                              ? 'border-[#1B365D] bg-[#1B365D]/5 ring-2 ring-[#1B365D]/20'
+                              : 'border-[#E2E8F0] hover:border-[#1B365D]/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase text-[#64748B]">
+                              {pkg.category} •{' '}
+                              {pkg.workHours > 0 ? `${pkg.workHours} Jam` : 'Full Event'}
+                            </span>
+                            {active && <CheckCircle2 className="w-4 h-4 text-[#1B365D]" />}
+                          </div>
+                          <p className="text-sm font-extrabold text-[#1E293B] mt-1">{pkg.name}</p>
+                          <p className="text-base font-extrabold text-[#1B365D] mt-0.5 tabular-nums">
+                            {formatRupiah(pkg.price)}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] mt-1.5 leading-relaxed">
+                            {pkg.description || pkg.editedPhotos}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Nama Paket yang Dikonsultasikan *
                       </label>
-                    );
-                  })}
-                </div>
-              </div>
+                      <input
+                        required
+                        value={customPkgName}
+                        onChange={(e) => setCustomPkgName(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Harga Paket Kesepakatan (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={customPkgPrice}
+                        onChange={(e) => setCustomPkgPrice(Number(e.target.value) || 0)}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {addonPackages.length > 0 && (
+                  <div className="pt-2 space-y-2">
+                    <p className="text-xs font-bold text-[#334155]">
+                      Layanan Tambahan / Add-On (Opsional):
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {addonPackages.map((ad) => {
+                        const checked = selectedAddonIds.includes(ad.id);
+                        return (
+                          <label
+                            key={ad.id}
+                            className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer text-xs ${
+                              checked
+                                ? 'border-[#1B365D] bg-[#1B365D]/5 font-bold'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleAddon(ad.id)}
+                                className="rounded"
+                              />
+                              <span>{ad.name}</span>
+                            </div>
+                            <span className="text-[#1B365D] font-extrabold tabular-nums">
+                              +{formatRupiah(ad.price)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             <div>
@@ -786,7 +829,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
             </div>
           </div>
 
-          {/* 4. Ringkasan Biaya, Opsional Upload DP, & S&K */}
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
               <CreditCard className="w-4 h-4" />
