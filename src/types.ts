@@ -48,6 +48,22 @@ export type PrintStatus =
   | 'Selesai/Ready'
   | 'Diserahkan ke Client';
 
+export interface RundownItem {
+  id: string;
+  time: string;
+  activity: string;
+}
+
+export interface FamilyShotItem {
+  id: string;
+  groupName: string;
+}
+
+export interface BlockedDateItem {
+  date: string;
+  reason: string;
+}
+
 export interface StudioSettings {
   name: string;
   tagline: string;
@@ -60,6 +76,11 @@ export interface StudioSettings {
   bankAccountHolder: string;
   signatureDataUrl: string;
   termsAndConditions: string;
+  adminPin?: string;
+  adminWhitelistEmails?: string;
+  telegramBotToken?: string;
+  telegramChatId?: string;
+  maxBookingsPerDay?: number;
 }
 
 export interface Client {
@@ -110,6 +131,11 @@ export interface Booking {
   referralPartner?: string;
   referralCommission?: number;
   referralPaid?: boolean;
+  moodboardLink?: string;
+  rundownItems?: RundownItem[];
+  familyShotList?: FamilyShotItem[];
+  clientSignatureDataUrl?: string;
+  signedAt?: string;
   createdAt: string;
 }
 
@@ -150,6 +176,8 @@ export interface BillingDoc {
   notes: string;
   convertedFromQuoId?: string;
   convertedToInvId?: string;
+  clientSignatureDataUrl?: string;
+  signedAt?: string;
 }
 
 export interface Freelancer {
@@ -228,6 +256,7 @@ export interface AppData {
   expenses: Expense[];
   gears: GearItem[];
   printOrders: PrintOrder[];
+  blockedDates?: BlockedDateItem[];
 }
 
 export interface WhatsAppPayload {
@@ -285,4 +314,9 @@ export interface ClientPortalSnapshot {
   paymentStatus?: string;
   payments: PaymentRecord[];
   pendingConfirmations?: ClientPaymentSubmission[];
+  moodboardLink?: string;
+  rundownItems?: RundownItem[];
+  familyShotList?: FamilyShotItem[];
+  clientSignatureDataUrl?: string;
+  signedAt?: string;
 }

@@ -14,6 +14,7 @@ import {
   Cloud,
   Radio,
   Download,
+  Lock,
   X,
 } from 'lucide-react';
 import type { MenuTab } from '../types';
@@ -34,6 +35,8 @@ interface SidebarProps {
   onlineAdminsCount: number;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
+  hasAdminLock: boolean;
+  onLockAdmin: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -64,6 +67,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onlineAdminsCount,
   canInstallPwa,
   onInstallPwa,
+  hasAdminLock,
+  onLockAdmin,
   mobileOpen,
   onCloseMobile,
 }) => {
@@ -199,13 +204,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => {
+            if (hasAdminLock) {
+              onLockAdmin();
+            } else {
+              onOpenSettings();
+            }
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-[#334155] hover:bg-white hover:shadow-sm border border-transparent hover:border-[#E2E8F0] transition-all"
+        >
+          <Lock className={`w-4 h-4 ${hasAdminLock ? 'text-emerald-600' : 'text-[#64748B]'}`} />
+          <span>{hasAdminLock ? 'Kunci Layar Admin' : 'Aktifkan Kunci Admin'}</span>
+        </button>
+
+        <button
+          onClick={() => {
             onOpenSettings();
             onCloseMobile();
           }}
           className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-[#334155] hover:bg-white hover:shadow-sm border border-transparent hover:border-[#E2E8F0] transition-all"
         >
           <Settings className="w-4 h-4 text-[#64748B]" />
-          <span>Profil Studio & S&K</span>
+          <span>Profil Studio, Telegram &amp; S&amp;K</span>
         </button>
         <button
           onClick={() => {
@@ -215,7 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-[#334155] hover:bg-white hover:shadow-sm border border-transparent hover:border-[#E2E8F0] transition-all"
         >
           <DatabaseBackup className="w-4 h-4 text-[#64748B]" />
-          <span>Backup & Reset Data</span>
+          <span>Backup &amp; Reset Data</span>
         </button>
       </div>
     </div>

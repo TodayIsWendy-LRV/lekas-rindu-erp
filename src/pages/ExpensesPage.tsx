@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, CheckCircle2, Trash2, Edit2, UserPlus, Receipt, X } from 'lucide-react';
+import {
+  Plus,
+  CheckCircle2,
+  Trash2,
+  Edit2,
+  UserPlus,
+  Receipt,
+  Link2,
+  Check,
+  X,
+} from 'lucide-react';
 import type {
   Booking,
   Expense,
@@ -21,6 +31,7 @@ interface ExpensesPageProps {
   freelanceFees: FreelanceFee[];
   expenses: Expense[];
   bookings: Booking[];
+  workspaceId?: string;
   onSaveFreelancer: (f: Freelancer, isNew: boolean) => void;
   onDeleteFreelancer: (id: string) => void;
   onSaveFee: (fee: FreelanceFee, isNew: boolean) => void;
@@ -54,6 +65,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   freelanceFees,
   expenses,
   bookings,
+  workspaceId,
   onSaveFreelancer,
   onDeleteFreelancer,
   onSaveFee,
@@ -66,6 +78,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   const [subTab, setSubTab] = useState<'fees' | 'expenses'>('fees');
   const [monthFilter, setMonthFilter] = useState<string>('Semua');
   const [catFilter, setCatFilter] = useState<string>('Semua');
+  const [copiedCrewId, setCopiedCrewId] = useState<string | null>(null);
 
   const [crewModal, setCrewModal] = useState(false);
   const [editingCrew, setEditingCrew] = useState<Freelancer | null>(null);
@@ -178,6 +191,17 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setExpModal(true);
   };
 
+  const handleCopyCrewPortal = async (crewId: string) => {
+    const wsPart =
+      workspaceId && workspaceId !== 'lekas-rindu-main'
+        ? `&ws=${encodeURIComponent(workspaceId)}`
+        : '';
+    const url = `${window.location.origin}/?crew=${encodeURIComponent(crewId)}${wsPart}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedCrewId(crewId);
+    setTimeout(() => setCopiedCrewId(null), 2000);
+  };
+
   const filteredExpenses = useMemo(() => {
     return expenses
       .filter((e) => {
@@ -204,10 +228,10 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-[#1B365D]">
-            Pengeluaran & Fee Freelance
+            Pengeluaran &amp; Fee Freelance
           </h2>
           <p className="text-xs text-[#64748B]">
-            Terhubung langsung ke perhitungan Profit Bersih Studio di Dashboard
+            Terhubung langsung ke perhitungan Profit Bersih Studio &amp; Portal Jadwal Kru
           </p>
         </div>
 
@@ -267,7 +291,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
           <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-sm overflow-x-auto">
             <div className="px-5 py-3.5 border-b border-[#E2E8F0]">
               <h3 className="text-sm font-bold text-[#1E293B]">
-                Daftar Penugasan & Pelunasan Fee Freelance
+                Daftar Penugasan &amp; Pelunasan Fee Freelance
               </h3>
             </div>
             <table className="w-full text-left border-collapse min-w-[760px]">
@@ -355,7 +379,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
               {freelancers.map((fr) => (
                 <div
                   key={fr.id}
-                  className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col justify-between gap-2"
+                  className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col justify-between gap-3"
                 >
                   <div>
                     <div className="flex items-start justify-between">
@@ -381,9 +405,28 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                     <p className="text-xs text-[#475569] mt-2">{fr.accountInfo}</p>
                     <p className="text-xs text-[#64748B]">WA: {fr.whatsapp}</p>
                   </div>
-                  <p className="text-xs font-extrabold text-[#1B365D] pt-2 border-t border-[#E2E8F0] tabular-nums">
-                    Tarif Standar: {formatRupiah(fr.standardRate)}
-                  </p>
+                  <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+                    <p className="text-xs font-extrabold text-[#1B365D] tabular-nums">
+                      Tarif Standar: {formatRupiah(fr.standardRate)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCrewPortal(fr.id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white border border-[#1B365D]/30 text-[#1B365D] hover:bg-[#1B365D] hover:text-white text-[11px] font-bold transition-colors"
+                    >
+                      {copiedCrewId === fr.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Link Jadwal Kru Disalin!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Salin Link Portal Jadwal Kru</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

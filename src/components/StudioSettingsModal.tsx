@@ -1,6 +1,17 @@
 import React, { useRef, useState } from 'react';
-import { X, Upload, Trash2, Save, Download, RotateCcw, FileUp } from 'lucide-react';
+import {
+  X,
+  Upload,
+  Trash2,
+  Save,
+  Download,
+  RotateCcw,
+  FileUp,
+  Lock,
+  Send,
+} from 'lucide-react';
 import type { AppData, StudioSettings } from '../types';
+import { sendTelegramNotification } from '../utils/telegramNotify';
 
 interface StudioSettingsModalProps {
   mode: 'settings' | 'backup' | null;
@@ -24,6 +35,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
   onClose,
 }) => {
   const [form, setForm] = useState<StudioSettings>(settings);
+  const [testingTg, setTestingTg] = useState(false);
   const sigInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
 
@@ -76,13 +88,32 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
     reader.readAsText(file);
   };
 
+  const handleTestTelegram = async () => {
+    if (!form.telegramBotToken || !form.telegramChatId) {
+      alert('Isi Bot Token dan Chat ID Telegram terlebih dahulu.');
+      return;
+    }
+    setTestingTg(true);
+    const ok = await sendTelegramNotification(
+      form.telegramBotToken,
+      form.telegramChatId,
+      `✅ <b>Tes Notifikasi ${form.name || 'LEKAS RINDU'} Berhasil!</b>\nNotifikasi booking & resi transfer client siap dikirim ke Telegram ini.`
+    );
+    setTestingTg(false);
+    alert(
+      ok
+        ? 'Berhasil! Cek aplikasi Telegram Anda sekarang.'
+        : 'Gagal mengirim ke Telegram. Pastikan Bot Token, Chat ID benar, dan Anda sudah klik /start di bot tersebut.'
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm print:hidden">
       <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
           <h3 className="font-bold text-base">
             {mode === 'settings'
-              ? 'Pengaturan Profil Studio, Rekening & S&K'
+              ? 'Profil Studio, Keamanan Admin, Telegram & S&K'
               : 'Backup, Kosongkan & Reset Data Studio'}
           </h3>
           <button onClick={onClose} className="p-1 rounded-lg hover:bg-white/10">
@@ -127,7 +158,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-[#334155] mb-1">
-                  Email & Instagram
+                  Email &amp; Instagram
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -184,6 +215,101 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
               </div>
             </div>
 
+            {/* Keamanan Kunci Admin & Batas Jadwal */}
+            <div className="p-4 rounded-xl bg-[#1B365D]/5 border border-[#1B365D]/20 space-y-3">
+              <p className="text-xs font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Kunci Keamanan Halaman Admin &amp; Batas Slot Harian</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    PIN Admin (4–6 Digit)
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="Kosongkan jika belum"
+                    value={form.adminPin || ''}
+                    onChange={(e) => setForm({ ...form, adminPin: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Email Google Admin (Pisah koma)
+                  </label>
+                  <input
+                    placeholder="lekasrindu507@gmail.com"
+                    value={form.adminWhitelistEmails || ''}
+                    onChange={(e) => setForm({ ...form, adminWhitelistEmails: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Maksimal Event / Hari
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={form.maxBookingsPerDay || 2}
+                    onChange={(e) =>
+                      setForm({ ...form, maxBookingsPerDay: Number(e.target.value) || 2 })
+                    }
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Notifikasi Telegram Instan */}
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Notifikasi Instan ke Telegram Admin (Gratis)</span>
+                </p>
+                <button
+                  type="button"
+                  disabled={testingTg}
+                  onClick={handleTestTelegram}
+                  className="px-3 py-1 rounded-lg bg-[#1B365D] text-white text-[11px] font-bold hover:bg-[#132744]"
+                >
+                  {testingTg ? 'Mengirim...' : 'Tes Kirim Telegram'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Telegram Bot Token (@BotFather)
+                  </label>
+                  <input
+                    placeholder="123456:ABC-DEF..."
+                    value={form.telegramBotToken || ''}
+                    onChange={(e) => setForm({ ...form, telegramBotToken: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    Telegram Chat ID (@userinfobot)
+                  </label>
+                  <input
+                    placeholder="Contoh: 987654321"
+                    value={form.telegramChatId || ''}
+                    onChange={(e) => setForm({ ...form, telegramChatId: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#64748B]">
+                Cara buat 1 menit: Chat <strong>@BotFather</strong> di Telegram → ketik{' '}
+                <code>/newbot</code> untuk dapat Token, klik link botmu lalu tekan <strong>Start</strong>,
+                kemudian chat <strong>@userinfobot</strong> untuk dapat Chat ID angka kamu.
+              </p>
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-[#334155] mb-1.5">
                 Tanda Tangan / Stempel Digital Invoice
@@ -232,7 +358,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-[#334155] mb-1">
-                Syarat & Ketentuan Default (Tercetak di Quotation & Invoice PDF)
+                Syarat &amp; Ketentuan Default (Tercetak di Quotation &amp; Invoice PDF)
               </label>
               <textarea
                 rows={5}
@@ -306,7 +432,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
                   Mulai Baru dari Nol (Kosongkan Data)
                 </h4>
                 <p className="text-xs text-amber-800 mt-0.5">
-                  Menghapus semua data contoh (Booking, Invoice, Client, Pengeluaran, Kru, Gear &
+                  Menghapus semua data contoh (Booking, Invoice, Client, Pengeluaran, Kru, Gear &amp;
                   Paket) agar siap dipakai untuk catatan asli. Profil Studio tetap aman.
                 </p>
               </div>

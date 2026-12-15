@@ -46,7 +46,7 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
         <div>
           <p className="text-sm font-bold">Pratinjau Dokumen A4 — {doc.docNumber}</p>
           <p className="text-xs text-slate-200">
-            Siap dicetak atau disimpan sebagai PDF melalui dialog browser
+            Invoice &amp; Surat Perjanjian Kerja Sama siap cetak / simpan PDF
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -109,7 +109,11 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
 
           <div className="text-left sm:text-right">
             <span className="inline-block px-3 py-1 rounded-md bg-[#1B365D] text-white text-xs font-bold uppercase tracking-wider">
-              {doc.type === 'Quotation' ? 'QUOTATION / PENAWARAN' : 'OFFICIAL INVOICE'}
+              {doc.type === 'Quotation'
+                ? 'QUOTATION / PENAWARAN'
+                : doc.clientSignatureDataUrl
+                ? 'INVOICE & PERJANJIAN KERJA SAMA'
+                : 'OFFICIAL INVOICE'}
             </span>
             <p className="text-xl font-extrabold text-[#1B365D] mt-2 tabular-nums">
               {doc.docNumber}
@@ -124,7 +128,7 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-6 border-b border-[#E2E8F0] items-center">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-              Ditujukan Kepada:
+              Ditujukan Kepada (Pihak Kedua):
             </p>
             <h2 className="text-lg font-bold text-[#1E293B] mt-1">{doc.clientName}</h2>
             <p className="text-xs text-[#475569] mt-0.5">WhatsApp: {doc.clientWhatsapp || '-'}</p>
@@ -253,34 +257,62 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
           </div>
         )}
 
-        <div className="pt-6 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-6 items-end">
-          <div className="sm:col-span-2">
+        {/* S&K & Tanda Tangan 2 Pihak */}
+        <div className="pt-6 border-t border-[#E2E8F0] space-y-6">
+          <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#1B365D] mb-1.5">
-              Syarat & Ketentuan (S&K)
+              Syarat &amp; Ketentuan Kerja Sama (S&amp;K)
             </p>
             <p className="text-[11px] text-[#475569] whitespace-pre-line leading-relaxed">
               {studio.termsAndConditions}
             </p>
           </div>
 
-          <div className="text-center">
-            <p className="text-xs text-[#64748B] mb-2">Hormat Kami,</p>
-            <div className="h-20 flex items-center justify-center">
-              {studio.signatureDataUrl ? (
-                <img
-                  src={studio.signatureDataUrl}
-                  alt="Tanda Tangan Studio"
-                  className="max-h-20 object-contain mx-auto"
-                />
-              ) : (
-                <div className="px-4 py-2 border border-dashed border-[#CBD5E1] rounded-lg text-[10px] font-bold text-[#1B365D] uppercase tracking-wider">
-                  {studio.name} STAMP
-                </div>
+          <div className="grid grid-cols-2 gap-8 pt-2">
+            <div className="text-center">
+              <p className="text-xs text-[#64748B] mb-1">Pihak Kedua (Client),</p>
+              <div className="h-20 flex items-center justify-center">
+                {doc.clientSignatureDataUrl ? (
+                  <img
+                    src={doc.clientSignatureDataUrl}
+                    alt="Tanda Tangan Client"
+                    className="max-h-20 object-contain mx-auto"
+                  />
+                ) : (
+                  <span className="text-[10px] text-[#94A3B8] italic">
+                    (Tanda tangan digital / persetujuan)
+                  </span>
+                )}
+              </div>
+              <p className="text-xs font-bold text-[#1E293B] border-t border-[#CBD5E1] pt-1.5">
+                {doc.clientName}
+              </p>
+              {doc.signedAt && (
+                <p className="text-[10px] text-[#64748B]">
+                  Ditandatangani: {formatDateID(doc.signedAt)}
+                </p>
               )}
             </div>
-            <p className="text-xs font-bold text-[#1B365D] border-t border-[#CBD5E1] pt-1.5">
-              {studio.name}
-            </p>
+
+            <div className="text-center">
+              <p className="text-xs text-[#64748B] mb-1">Pihak Pertama (Vendor),</p>
+              <div className="h-20 flex items-center justify-center">
+                {studio.signatureDataUrl ? (
+                  <img
+                    src={studio.signatureDataUrl}
+                    alt="Tanda Tangan Studio"
+                    className="max-h-20 object-contain mx-auto"
+                  />
+                ) : (
+                  <div className="px-4 py-2 border border-dashed border-[#CBD5E1] rounded-lg text-[10px] font-bold text-[#1B365D] uppercase tracking-wider">
+                    {studio.name} STAMP
+                  </div>
+                )}
+              </div>
+              <p className="text-xs font-bold text-[#1B365D] border-t border-[#CBD5E1] pt-1.5">
+                {studio.name}
+              </p>
+            </div>
           </div>
         </div>
 

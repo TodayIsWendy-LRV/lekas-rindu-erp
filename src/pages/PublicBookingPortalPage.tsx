@@ -15,9 +15,13 @@ import {
   Check,
   CreditCard,
   FileText,
+  ChevronLeft,
+  ChevronRight,
+  Ban,
 } from 'lucide-react';
 import type {
   BillingDoc,
+  BlockedDateItem,
   Booking,
   EventCategory,
   LeadSource,
@@ -26,6 +30,7 @@ import type {
 } from '../types';
 import { DEFAULT_APP_DATA } from '../data/mockData';
 import {
+  BULAN_INDONESIA,
   calculateDocTotals,
   formatDateID,
   formatRupiah,
@@ -38,6 +43,7 @@ import {
   submitPublicBookingOrder,
   type BookedSlotInfo,
 } from '../utils/supabaseSync';
+import { SignaturePad } from '../components/SignaturePad';
 
 const CATEGORIES: EventCategory[] = [
   'Wedding',
@@ -108,7 +114,13 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   const [studio, setStudio] = useState<StudioSettings>(DEFAULT_APP_DATA.studioSettings);
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [bookedSlots, setBookedSlots] = useState<BookedSlotInfo[]>([]);
+  const [blockedDates, setBlockedDates] = useState<BlockedDateItem[]>([]);
+  const [maxBookingsPerDay, setMaxBookingsPerDay] = useState(2);
   const [logoError, setLogoError] = useState(false);
+
+  const now = new Date();
+  const [calYear, setCalYear] = useState(now.getFullYear());
+  const [calMonth, setCalMonth] = useState(now.getMonth());
 
   const [clientName, setClientName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
@@ -129,6 +141,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
   const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [clientSignature, setClientSignature] = useState('');
 
   const [payDpNow, setPayDpNow] = useState(false);
   const [dpAmount, setDpAmount] = useState(0);
@@ -158,6 +171,8 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
         setStudio(res.studioSettings);
         setPackages(res.packages);
         setBookedSlots(res.bookedSlots);
+        setBlockedDates(res.blockedDates);
+        setMaxBookingsPerDay(res.maxBookingsPerDay);
         const mainPkgs = res.packages.filter((p) => p.type === 'Paket Utama');
         const pre = preselectedPackageId
           ? res.packages.find((p) => p.id === preselectedPackageId)
@@ -205,6 +220,17 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
     return bookedSlots.filter((s) => s.date === date);
   }, [bookedSlots, date]);
 
+  const selectedBlocked = useMemo(() => {
+    if (!date) return null;
+    return blockedDates.find((b) => b.date === date) || null;
+  }, [blockedDates, date]);
+
+  const isSelectedDateFull =
+    Boolean(selectedBlocked) || dateConflicts.length >= maxBookingsPerDay;
+
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const firstDayOfWeek = new Date(calYear, calMonth, 1).getDay();
+
   const toggleAddon = (id: string) => {
     setSelectedAddonIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -239,6 +265,12 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
       setErrorMsg('Silakan pilih tanggal pemotretan.');
       return;
     }
+    if (isSelectedDateFull) {
+      setErrorMsg(
+        `Tanggal ${formatDateID(date)} sudah penuh atau ditutup oleh studio. Silakan pilih tanggal lain yang tersedia (hijau/kuning).`
+      );
+      return;
+    }
     if (!agreeTerms) {
       setErrorMsg('Mohon centang persetujuan Syarat & Ketentuan terlebih dahulu.');
       return;
@@ -269,6 +301,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
         mainPackagePrice: mainPrice,
         addonItems: selectedAddons.map((a) => ({ id: a.id, name: a.name, price: a.price })),
         notes,
+        clientSignatureDataUrl: clientSignature || undefined,
         dpSubmission:
           payDpNow && dpReceiptUrl
             ? {
@@ -573,16 +606,129 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
               <CalendarDays className="w-4 h-4" />
-              <span>2. Tanggal, Waktu &amp; Lokasi Pemotretan</span>
+              <span>2. Cek Kalender Ketersediaan, Waktu &amp; Lokasi</span>
             </h2>
 
-            {dateConflicts.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-amber-900">
-                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <div className="text-xs">
+            {/* Kalender Ketersediaan Publik */}
+            <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (calMonth === 0) {
+                      setCalYear((y) => y - 1);
+                      setCalMonth(11);
+                    } else {
+                      setCalMonth((m) => m - 1);
+                    }
+                  }}
+                  className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-xs font-extrabold text-[#1B365D]">
+                  {BULAN_INDONESIA[calMonth]} {calYear}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (calMonth === 11) {
+                      setCalYear((y) => y + 1);
+                      setCalMonth(0);
+                    } else {
+                      setCalMonth((m) => m + 1);
+                    }
+                  }}
+                  className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-7 text-center py-1.5 bg-white border-b border-[#E2E8F0] text-[10px] font-bold text-[#64748B]">
+                {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((d) => (
+                  <div key={d}>{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1 p-2 bg-white">
+                {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+                  <div key={`e-${i}`} className="h-9" />
+                ))}
+                {Array.from({ length: daysInMonth }).map((_, idx) => {
+                  const day = idx + 1;
+                  const iso = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(
+                    day
+                  ).padStart(2, '0')}`;
+                  const isPast = iso < getTodayISO();
+                  const count = bookedSlots.filter((b) => b.date === iso).length;
+                  const isBlocked = blockedDates.some((b) => b.date === iso);
+                  const isFull = isBlocked || count >= maxBookingsPerDay;
+                  const isPartial = !isFull && count > 0;
+                  const isSelected = date === iso;
+
+                  let style = 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100';
+                  if (isPast) {
+                    style = 'bg-slate-50 text-slate-300 border-slate-100 cursor-not-allowed';
+                  } else if (isFull) {
+                    style = 'bg-rose-50 text-rose-500 border-rose-200 line-through cursor-not-allowed';
+                  } else if (isPartial) {
+                    style = 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100';
+                  }
+                  if (isSelected) {
+                    style = 'bg-[#1B365D] text-white border-[#1B365D] ring-2 ring-[#1B365D]/30';
+                  }
+
+                  return (
+                    <button
+                      type="button"
+                      key={iso}
+                      disabled={isPast || isFull}
+                      onClick={() => setDate(iso)}
+                      className={`h-9 rounded-lg border text-xs font-bold tabular-nums transition-all ${style}`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="px-3 py-2 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-wrap gap-3 text-[10px] font-semibold text-[#475569]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" /> Tersedia
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Terisi Sebagian (Cek Jam)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-rose-400" /> Penuh / Tutup
+                </span>
+              </div>
+            </div>
+
+            {selectedBlocked && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-rose-800 text-xs">
+                <Ban className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
                   <p className="font-bold">
-                    Info Ketersediaan: Pada tanggal {formatDateID(date)} sudah ada{' '}
-                    {dateConflicts.length} jadwal di studio kami:
+                    Tanggal {formatDateID(date)} Ditutup ({selectedBlocked.reason || 'Full Booked'}).
+                  </p>
+                  <p>Silakan pilih tanggal lain yang berwarna hijau atau kuning pada kalender.</p>
+                </div>
+              </div>
+            )}
+
+            {!selectedBlocked && dateConflicts.length > 0 && (
+              <div
+                className={`p-3.5 rounded-xl border flex items-start gap-3 text-xs ${
+                  isSelectedDateFull
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                }`}
+              >
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {isSelectedDateFull
+                      ? `Slot tanggal ${formatDateID(date)} sudah penuh (maks ${maxBookingsPerDay} event/hari).`
+                      : `Info Ketersediaan: Pada tanggal ${formatDateID(date)} sudah ada ${dateConflicts.length} jadwal:`}
                   </p>
                   <ul className="mt-1 list-disc list-inside">
                     {dateConflicts.map((c, idx) => (
@@ -591,10 +737,6 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-1">
-                    Jika jam berbeda atau ingin cek ketersediaan tim cadangan, silakan konsultasikan
-                    dengan admin via WA.
-                  </p>
                 </div>
               </div>
             )}
@@ -832,7 +974,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
           <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
               <CreditCard className="w-4 h-4" />
-              <span>4. Ringkasan Tagihan &amp; Konfirmasi Booking</span>
+              <span>4. Ringkasan Tagihan, Tanda Tangan &amp; Konfirmasi</span>
             </h2>
 
             <div className="p-4 rounded-xl bg-[#1B365D] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -961,10 +1103,10 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
               </div>
             )}
 
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#1B365D] flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5" />
-                <span>Syarat &amp; Ketentuan {studio.name}</span>
+                <span>Syarat &amp; Ketentuan Kerja Sama {studio.name}</span>
               </p>
               <p className="text-[11px] text-[#475569] whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto">
                 {studio.termsAndConditions}
@@ -980,9 +1122,14 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
               </label>
             </div>
 
+            {/* Tanda Tangan Digital Client */}
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <SignaturePad value={clientSignature} onChange={setClientSignature} />
+            </div>
+
             <button
               type="submit"
-              disabled={submitting || processingImg}
+              disabled={submitting || processingImg || isSelectedDateFull}
               className="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-xl bg-[#1B365D] hover:bg-[#132744] text-white text-sm font-bold shadow-sm disabled:opacity-50"
             >
               <Send className="w-4 h-4" />

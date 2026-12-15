@@ -43,6 +43,11 @@ export function buildPortalSnapshot(
     remainingAmount: totals.remaining,
     paymentStatus: linkedDoc?.status,
     payments: linkedDoc?.payments || [],
+    moodboardLink: booking.moodboardLink,
+    rundownItems: booking.rundownItems || [],
+    familyShotList: booking.familyShotList || [],
+    clientSignatureDataUrl: booking.clientSignatureDataUrl || linkedDoc?.clientSignatureDataUrl,
+    signedAt: booking.signedAt || linkedDoc?.signedAt,
   };
 }
 
@@ -81,7 +86,6 @@ export function generateClientPortalUrl(
     import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
   );
 
-  // Jika Supabase sudah terpasang di Vercel, cukup pakai ID pendek (tanpa ?p=...)
   if (hasVercelSupabase) {
     const wsPart =
       workspaceId && workspaceId !== 'lekas-rindu-main'
@@ -90,7 +94,6 @@ export function generateClientPortalUrl(
     return `${origin}/?portal=${encodeURIComponent(booking.id)}${wsPart}`;
   }
 
-  // Fallback jika belum memakai Supabase
   const snapshot = buildPortalSnapshot(booking, docs, studio);
   const encoded = encodePortalSnapshot(snapshot);
   return `${origin}/?p=${encoded}`;

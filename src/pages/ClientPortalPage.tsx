@@ -14,6 +14,9 @@ import {
   Check,
   Send,
   AlertCircle,
+  ListChecks,
+  Users,
+  ExternalLink,
 } from 'lucide-react';
 import type {
   ClientPaymentSubmission,
@@ -96,7 +99,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
   const [loading, setLoading] = useState(Boolean(portalId));
   const [logoError, setLogoError] = useState(false);
 
-  // Form Pelunasan / Pembayaran Client
   const [payLabel, setPayLabel] = useState('Pelunasan Sisa Tagihan');
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payDate, setPayDate] = useState<string>(getTodayISO());
@@ -277,6 +279,11 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
     setSubmitting(false);
   };
 
+  const hasPrepInfo =
+    Boolean(snapshot.moodboardLink) ||
+    (snapshot.rundownItems && snapshot.rundownItems.length > 0) ||
+    (snapshot.familyShotList && snapshot.familyShotList.length > 0);
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B] py-8 px-4">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -355,6 +362,60 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
             </div>
           </div>
         </div>
+
+        {hasPrepInfo && (
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-2">
+                <ListChecks className="w-4 h-4" />
+                <span>Rundown, Moodboard &amp; Daftar Foto Wajib</span>
+              </h3>
+              {snapshot.moodboardLink && (
+                <a
+                  href={snapshot.moodboardLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#1B365D] text-[#1B365D] text-xs font-bold hover:bg-[#1B365D]/5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Lihat Moodboard Referensi</span>
+                </a>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {snapshot.rundownItems && snapshot.rundownItems.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                  <p className="text-xs font-extrabold text-[#1B365D]">Rundown Hari-H</p>
+                  <div className="space-y-1.5 text-xs">
+                    {snapshot.rundownItems.map((r) => (
+                      <div key={r.id} className="flex gap-2">
+                        <span className="font-bold text-[#1B365D] tabular-nums shrink-0">
+                          {r.time}
+                        </span>
+                        <span className="text-[#334155]">{r.activity}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {snapshot.familyShotList && snapshot.familyShotList.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                  <p className="text-xs font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Family &amp; VIP Shot List</span>
+                  </p>
+                  <ul className="list-disc list-inside space-y-1 text-xs text-[#334155]">
+                    {snapshot.familyShotList.map((f) => (
+                      <li key={f.id}>{f.groupName}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -512,7 +573,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
             <p className="text-[#475569]">a.n. {snapshot.bankAccountHolder}</p>
           </div>
 
-          {/* Form Pelunasan Pembayaran & Upload Bukti Resi */}
           {snapshot.remainingAmount > 0 && (
             <div className="pt-4 border-t border-[#E2E8F0] space-y-4">
               <div>
@@ -616,7 +676,6 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Upload Foto Bukti Resi */}
                   <div className="p-4 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
                     <input
                       ref={receiptInputRef}
@@ -705,16 +764,17 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Panduan Format Konfirmasi Langsung ke WA Admin */}
                   <ol className="text-xs text-emerald-950 space-y-1.5 list-decimal list-inside bg-white/80 p-3.5 rounded-xl border border-emerald-200">
-                    <li>
-                      Periksa kembali format pesan konfirmasi otomatis di bawah ini.
-                    </li>
+                    <li>Periksa kembali format pesan konfirmasi otomatis di bawah ini.</li>
                     <li>
                       Klik tombol hijau <strong>Kirim Konfirmasi ke WhatsApp Admin</strong>.
                     </li>
                     <li>
-                      Setelah ruang chat WhatsApp terbuka, <strong>kirim teks tersebut lalu lampirkan juga foto resi transfernya</strong> di chat WhatsApp agar admin langsung memverifikasi pelunasan Anda.
+                      Setelah ruang chat WhatsApp terbuka,{' '}
+                      <strong>
+                        kirim teks tersebut lalu lampirkan juga foto resi transfernya
+                      </strong>{' '}
+                      di chat WhatsApp agar admin langsung memverifikasi pelunasan Anda.
                     </li>
                   </ol>
 
@@ -781,14 +841,29 @@ export const ClientPortalPage: React.FC<ClientPortalPageProps> = ({
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-2">
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 shadow-sm space-y-3">
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#1B365D] flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" />
-            <span>Syarat &amp; Ketentuan</span>
+            <span>Syarat &amp; Ketentuan Kerja Sama</span>
           </h3>
           <p className="text-xs text-[#475569] whitespace-pre-line leading-relaxed">
             {snapshot.termsAndConditions}
           </p>
+          {snapshot.clientSignatureDataUrl && (
+            <div className="pt-3 border-t border-[#E2E8F0] flex items-center gap-4">
+              <img
+                src={snapshot.clientSignatureDataUrl}
+                alt="Tanda Tangan Client"
+                className="h-14 rounded-lg border border-[#E2E8F0] bg-white p-1"
+              />
+              <div className="text-xs">
+                <p className="font-bold text-emerald-700">✓ Kontrak Telah Ditandatangani Digital</p>
+                {snapshot.signedAt && (
+                  <p className="text-[#64748B]">Tanggal: {formatDateID(snapshot.signedAt)}</p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <p className="text-center text-[11px] text-[#64748B] pb-4">

@@ -2,18 +2,30 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppData,
   BillingDoc,
+  BlockedDateItem,
   Booking,
   Client,
   ClientPaymentSubmission,
   ClientPortalSnapshot,
   EventCategory,
+  FreelanceFee,
+  Freelancer,
+  GearItem,
   LeadSource,
   PackageItem,
   StudioSettings,
 } from '../types';
 import { DEFAULT_APP_DATA } from '../data/mockData';
-import { generateId, generateNextDocNumber, getTodayISO } from './formatters';
+import {
+  calculateDocTotals,
+  formatDateID,
+  formatRupiah,
+  generateId,
+  generateNextDocNumber,
+  getTodayISO,
+} from './formatters';
 import { buildPortalSnapshot } from './portalHelper';
+import { escapeHtml, sendTelegramNotification } from './telegramNotify';
 
 export interface SupabaseConfig {
   url: string;
@@ -197,6 +209,29 @@ export async function submitClientPortalPayment(
     snapshot: updatedSnap,
     updated_at: new Date().toISOString(),
   });
+
+  if (!error) {
+    try {
+      const ws = await fetchWorkspaceData(client, workspaceId);
+      const st = ws?.data?.studioSettings;
+      if (st?.telegramBotToken && st?.telegramChatId) {
+        const msg =
+          `💸 <b>Konfirmasi Pembayaran &amp; Resi Baru!</b>\n\n` +
+          `• <b>Client:</b> ${escapeHtml(submission.clientName)}\n` +
+          `${submission.docNumber ? `• <b>Invoice:</b> ${escapeHtml(submission.docNumber)}\n` : ''}` +
+          `• <b>Jenis:</b> ${escapeHtml(submission.label)}\n` +
+          `• <b>Nominal:</b> ${escapeHtml(formatRupiah(submission.amount))}\n` +
+          `• <b>Metode:</b> ${escapeHtml(submission.method)}\n` +
+          `• <b>Pengirim:</b> ${escapeHtml(submission.senderName)}\n` +
+          `• <b>Bukti Resi:</b> ${submission.receiptDataUrl ? 'Sudah Di-upload di Portal' : '-'}\n\n` +
+          `Silakan buka menu <b>Quotation &amp; Invoice</b> di aplikasi untuk verifikasi.`;
+        await sendTelegramNotification(st.telegramBotToken, st.telegramChatId, msg);
+      }
+    } catch {
+      // ignore telegram error
+    }
+  }
+
   return !error;
 }
 
@@ -261,6 +296,8 @@ export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
   studioSettings: StudioSettings;
   packages: PackageItem[];
   bookedSlots: BookedSlotInfo[];
+  blockedDates: BlockedDateItem[];
+  maxBookingsPerDay: number;
   connected: boolean;
 }> {
   const cfg = getSavedSupabaseConfig();
@@ -269,6 +306,8 @@ export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
       studioSettings: DEFAULT_APP_DATA.studioSettings,
       packages: DEFAULT_APP_DATA.packages,
       bookedSlots: [],
+      blockedDates: [],
+      maxBookingsPerDay: 2,
       connected: false,
     };
   }
@@ -280,11 +319,14 @@ export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
         studioSettings: DEFAULT_APP_DATA.studioSettings,
         packages: DEFAULT_APP_DATA.packages,
         bookedSlots: [],
+        blockedDates: [],
+        maxBookingsPerDay: 2,
         connected: true,
       };
     }
+    const st = ws.data.studioSettings || DEFAULT_APP_DATA.studioSettings;
     return {
-      studioSettings: ws.data.studioSettings || DEFAULT_APP_DATA.studioSettings,
+      studioSettings: st,
       packages: ws.data.packages || [],
       bookedSlots: (ws.data.bookings || []).map((b) => ({
         date: b.date,
@@ -292,6 +334,8 @@ export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
         startTime: b.startTime,
         endTime: b.endTime,
       })),
+      blockedDates: ws.data.blockedDates || [],
+      maxBookingsPerDay: st.maxBookingsPerDay || 2,
       connected: true,
     };
   } catch {
@@ -299,6 +343,8 @@ export async function fetchPublicStudioCatalog(workspaceId: string): Promise<{
       studioSettings: DEFAULT_APP_DATA.studioSettings,
       packages: DEFAULT_APP_DATA.packages,
       bookedSlots: [],
+      blockedDates: [],
+      maxBookingsPerDay: 2,
       connected: false,
     };
   }
@@ -322,6 +368,7 @@ export interface PublicBookingOrderInput {
   mainPackagePrice: number;
   addonItems: { id: string; name: string; price: number }[];
   notes: string;
+  clientSignatureDataUrl?: string;
   dpSubmission?: {
     amount: number;
     method: string;
@@ -353,6 +400,7 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
     expenses: [],
     gears: [],
     printOrders: [],
+    blockedDates: [],
   };
 
   if (client) {
@@ -410,6 +458,8 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
     referralPartner: input.referralPartner.trim(),
     referralCommission: 0,
     referralPaid: false,
+    clientSignatureDataUrl: input.clientSignatureDataUrl || undefined,
+    signedAt: input.clientSignatureDataUrl ? today : undefined,
     createdAt: today,
   };
 
@@ -446,6 +496,8 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
     status: 'Belum Dibayar',
     payments: [],
     notes: 'Dibuat otomatis dari Portal Booking Client LEKAS RINDU.',
+    clientSignatureDataUrl: input.clientSignatureDataUrl || undefined,
+    signedAt: input.clientSignatureDataUrl ? today : undefined,
   };
 
   if (client) {
@@ -491,6 +543,25 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
       await submitClientPortalPayment(bookingId, input.workspaceId, sub, snap);
     }
 
+    try {
+      const st = updatedData.studioSettings;
+      if (st.telegramBotToken && st.telegramChatId) {
+        const { total } = calculateDocTotals(newInvoice);
+        const msg =
+          `📸 <b>Booking Baru Masuk (${escapeHtml(st.name)})!</b>\n\n` +
+          `• <b>Client:</b> ${escapeHtml(newBooking.clientName)} (${escapeHtml(newBooking.whatsapp)})\n` +
+          `• <b>Acara:</b> ${escapeHtml(newBooking.category)} — ${escapeHtml(formatDateID(newBooking.date))}\n` +
+          `• <b>Lokasi:</b> ${escapeHtml(newBooking.location)}\n` +
+          `• <b>Paket:</b> ${escapeHtml(newBooking.packageName)}\n` +
+          `• <b>Invoice:</b> ${escapeHtml(newInvoice.docNumber)} (${escapeHtml(formatRupiah(total))})\n` +
+          `• <b>Tanda Tangan S&amp;K:</b> ${input.clientSignatureDataUrl ? 'Sudah Ditandatangani' : 'Disetujui'}\n` +
+          `• <b>DP Resi:</b> ${input.dpSubmission?.receiptDataUrl ? 'Sudah Upload Resi DP' : 'Menunggu Pembayaran'}`;
+        await sendTelegramNotification(st.telegramBotToken, st.telegramChatId, msg);
+      }
+    } catch {
+      // ignore telegram error
+    }
+
     return {
       booking: newBooking,
       invoice: newInvoice,
@@ -504,6 +575,55 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
     invoice: newInvoice,
     studioSettings: currentData.studioSettings,
     savedToDatabase: false,
+  };
+}
+
+export async function fetchCrewPortalData(
+  freelancerId: string,
+  workspaceId: string
+): Promise<{
+  studioSettings: StudioSettings;
+  freelancer: Freelancer | null;
+  schedules: Booking[];
+  fees: FreelanceFee[];
+  gears: GearItem[];
+}> {
+  const cfg = getSavedSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) {
+    return {
+      studioSettings: DEFAULT_APP_DATA.studioSettings,
+      freelancer: null,
+      schedules: [],
+      fees: [],
+      gears: [],
+    };
+  }
+  const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
+  const ws = await fetchWorkspaceData(client, workspaceId);
+  if (!ws?.data) {
+    return {
+      studioSettings: DEFAULT_APP_DATA.studioSettings,
+      freelancer: null,
+      schedules: [],
+      fees: [],
+      gears: [],
+    };
+  }
+  const appData = ws.data;
+  const freelancer = (appData.freelancers || []).find((f) => f.id === freelancerId) || null;
+  const schedules = (appData.bookings || [])
+    .filter((b) => (b.crewIds || []).includes(freelancerId))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const fees = (appData.freelanceFees || [])
+    .filter((fee) => fee.freelancerId === freelancerId)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  return {
+    studioSettings: appData.studioSettings || DEFAULT_APP_DATA.studioSettings,
+    freelancer,
+    schedules,
+    fees,
+    gears: appData.gears || [],
   };
 }
 

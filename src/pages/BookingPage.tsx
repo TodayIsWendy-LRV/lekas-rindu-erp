@@ -15,16 +15,22 @@ import {
   Link2,
   Check,
   ClipboardList,
+  Ban,
+  ListChecks,
+  Users,
   X,
 } from 'lucide-react';
 import type {
   BillingDoc,
+  BlockedDateItem,
   Booking,
   Client,
   EventCategory,
+  FamilyShotItem,
   Freelancer,
   LeadSource,
   PackageItem,
+  RundownItem,
   StudioSettings,
   WhatsAppPayload,
 } from '../types';
@@ -40,12 +46,14 @@ interface BookingPageProps {
   bookings: Booking[];
   billingDocs: BillingDoc[];
   studioSettings: StudioSettings;
+  blockedDates: BlockedDateItem[];
   workspaceId?: string;
   packages: PackageItem[];
   freelancers: Freelancer[];
   clients: Client[];
   onSaveBooking: (booking: Booking, isNew: boolean) => void;
   onDeleteBooking: (id: string) => void;
+  onToggleBlockedDate: (date: string, reason?: string) => void;
   onOpenWA: (payload: WhatsAppPayload) => void;
   triggerNewModal?: boolean;
   onConsumeTrigger?: () => void;
@@ -74,12 +82,14 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   bookings,
   billingDocs,
   studioSettings,
+  blockedDates,
   workspaceId,
   packages,
   freelancers,
   clients,
   onSaveBooking,
   onDeleteBooking,
+  onToggleBlockedDate,
   onOpenWA,
   triggerNewModal,
   onConsumeTrigger,
@@ -90,8 +100,14 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const [copiedPortalId, setCopiedPortalId] = useState<string | null>(null);
   const [copiedOrderForm, setCopiedOrderForm] = useState(false);
 
-  const [calYear, setCalYear] = useState(2026);
-  const [calMonth, setCalMonth] = useState(11);
+  const now = new Date();
+  const [calYear, setCalYear] = useState(now.getFullYear());
+  const [calMonth, setCalMonth] = useState(now.getMonth());
+
+  // Modal Kelola Tanggal Tutup
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [blockDateInput, setBlockDateInput] = useState(getTodayISO());
+  const [blockReasonInput, setBlockReasonInput] = useState('Full Booked / Libur Tim');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -114,6 +130,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     referralPartner: '',
     referralCommission: 0,
     referralPaid: false,
+    moodboardLink: '',
+    rundownItems: [],
+    familyShotList: [],
   });
 
   React.useEffect(() => {
@@ -124,7 +143,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   }, [triggerNewModal]);
 
   const openCreateModal = (dateStr?: string) => {
-    const defaultPkg = packages.find((p) => p.type === 'Paket Utama');
+    const defaultPkg = packages.find((p) => p.type !== 'Add-On');
     setEditingId(null);
     setForm({
       clientId: '',
@@ -145,6 +164,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       referralPartner: '',
       referralCommission: 0,
       referralPaid: false,
+      moodboardLink: '',
+      rundownItems: [],
+      familyShotList: [],
     });
     setModalOpen(true);
   };
@@ -170,6 +192,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       referralPartner: b.referralPartner || '',
       referralCommission: b.referralCommission || 0,
       referralPaid: Boolean(b.referralPaid),
+      moodboardLink: b.moodboardLink || '',
+      rundownItems: b.rundownItems || [],
+      familyShotList: b.familyShotList || [],
     });
     setModalOpen(true);
   };
@@ -178,6 +203,11 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     if (!form.date) return [];
     return bookings.filter((b) => b.date === form.date && b.id !== editingId);
   }, [bookings, form.date, editingId]);
+
+  const formBlockedInfo = useMemo(() => {
+    if (!form.date) return null;
+    return blockedDates.find((bd) => bd.date === form.date) || null;
+  }, [blockedDates, form.date]);
 
   const filteredBookings = useMemo(() => {
     return bookings
@@ -218,10 +248,16 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const pkg = packages.find((p) => p.id === form.packageId);
+    const cleanRundowns = (form.rundownItems || []).filter(
+      (r) => r.time.trim() !== '' || r.activity.trim() !== ''
+    );
+    const cleanShots = (form.familyShotList || []).filter((s) => s.groupName.trim() !== '');
     const payload: Booking = {
       id: editingId || generateId('bkg'),
       createdAt: getTodayISO(),
       ...form,
+      rundownItems: cleanRundowns,
+      familyShotList: cleanShots,
       packageName: pkg ? pkg.name : form.packageName,
     };
     onSaveBooking(payload, !editingId);
@@ -255,18 +291,36 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     setTimeout(() => setCopiedOrderForm(false), 2500);
   };
 
+  const addRundownRow = () => {
+    const next: RundownItem = { id: generateId('rd'), time: '08:00', activity: '' };
+    setForm((prev) => ({ ...prev, rundownItems: [...(prev.rundownItems || []), next] }));
+  };
+
+  const addShotRow = () => {
+    const next: FamilyShotItem = { id: generateId('sh'), groupName: '' };
+    setForm((prev) => ({ ...prev, familyShotList: [...(prev.familyShotList || []), next] }));
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-[#1B365D]">
             Booking &amp; Kalender Jadwal
           </h2>
           <p className="text-xs text-[#64748B]">
-            Kelola agenda pemotretan, deteksi bentrok jadwal, &amp; bagikan link form booking client
+            Kelola agenda, tanggal tutup/full-booked, rundown hari-H, &amp; link form booking client
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setBlockModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold"
+          >
+            <Ban className="w-4 h-4" />
+            <span>Tutup Tanggal ({blockedDates.length})</span>
+          </button>
+
           <button
             onClick={handleCopyOrderFormLink}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#1B365D] bg-white text-[#1B365D] hover:bg-[#1B365D]/5 text-xs font-bold shadow-sm"
@@ -295,7 +349,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
               }`}
             >
               <CalendarDays className="w-3.5 h-3.5" />
-              <span>Kalender Bulanan</span>
+              <span>Kalender</span>
             </button>
             <button
               onClick={() => setViewMode('table')}
@@ -306,7 +360,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
               }`}
             >
               <List className="w-3.5 h-3.5" />
-              <span>Daftar Tabel</span>
+              <span>Tabel</span>
             </button>
           </div>
           <button
@@ -358,12 +412,13 @@ export const BookingPage: React.FC<BookingPageProps> = ({
               </button>
               <button
                 onClick={() => {
-                  setCalYear(2026);
-                  setCalMonth(11);
+                  const d = new Date();
+                  setCalYear(d.getFullYear());
+                  setCalMonth(d.getMonth());
                 }}
                 className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] text-xs font-bold text-[#1B365D] hover:bg-slate-50"
               >
-                Des 2026
+                Bulan Ini
               </button>
               <button
                 onClick={handleNextMonth}
@@ -390,13 +445,16 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                 day
               ).padStart(2, '0')}`;
               const dayEvents = filteredBookings.filter((b) => b.date === dateISO);
+              const blocked = blockedDates.find((bd) => bd.date === dateISO);
               const isToday = dateISO === getTodayISO();
 
               return (
                 <div
                   key={dateISO}
                   onClick={() => openCreateModal(dateISO)}
-                  className="min-h-[108px] p-2 hover:bg-[#F8FAFC] cursor-pointer transition-colors group"
+                  className={`min-h-[112px] p-2 cursor-pointer transition-colors group ${
+                    blocked ? 'bg-rose-50/70 hover:bg-rose-50' : 'hover:bg-[#F8FAFC]'
+                  }`}
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span
@@ -406,9 +464,23 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     >
                       {day}
                     </span>
-                    <span className="opacity-0 group-hover:opacity-100 text-[10px] font-bold text-[#1B365D]">
-                      + Add
-                    </span>
+                    {blocked ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleBlockedDate(dateISO);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold"
+                        title={`${blocked.reason} (Klik untuk buka kembali)`}
+                      >
+                        TUTUP
+                      </button>
+                    ) : (
+                      <span className="opacity-0 group-hover:opacity-100 text-[10px] font-bold text-[#1B365D]">
+                        + Add
+                      </span>
+                    )}
                   </div>
                   <div className="space-y-1">
                     {dayEvents.map((ev) => (
@@ -524,7 +596,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         <button
                           onClick={() => openEditModal(b)}
                           className="p-2 rounded-lg bg-slate-100 text-[#334155] hover:bg-slate-200"
-                          title="Edit Booking"
+                          title="Edit Booking & Rundown"
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
@@ -549,12 +621,91 @@ export const BookingPage: React.FC<BookingPageProps> = ({
         </div>
       )}
 
+      {/* Modal Kelola Tanggal Tutup / Libur */}
+      {blockModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-[#1B365D] text-white flex justify-between items-center">
+              <h3 className="font-bold text-sm">Kelola Tanggal Tutup / Full Booked</h3>
+              <button onClick={() => setBlockModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!blockDateInput) return;
+                  if (!blockedDates.some((b) => b.date === blockDateInput)) {
+                    onToggleBlockedDate(blockDateInput, blockReasonInput || 'Full Booked');
+                  }
+                }}
+                className="space-y-2.5"
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    required
+                    value={blockDateInput}
+                    onChange={(e) => setBlockDateInput(e.target.value)}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                  <input
+                    placeholder="Alasan (Libur / Full)"
+                    value={blockReasonInput}
+                    onChange={(e) => setBlockReasonInput(e.target.value)}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                >
+                  + Tutup Tanggal Ini di Form Publik
+                </button>
+              </form>
+
+              <div className="space-y-2 max-h-56 overflow-y-auto pt-2 border-t border-[#E2E8F0]">
+                <p className="text-xs font-bold text-[#334155]">
+                  Daftar Tanggal Tertutup ({blockedDates.length}):
+                </p>
+                {blockedDates.length === 0 ? (
+                  <p className="text-xs text-[#64748B]">Belum ada tanggal yang ditutup manual.</p>
+                ) : (
+                  [...blockedDates]
+                    .sort((a, b) => a.date.localeCompare(b.date))
+                    .map((bd) => (
+                      <div
+                        key={bd.date}
+                        className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs"
+                      >
+                        <div>
+                          <p className="font-bold text-rose-900">{formatDateID(bd.date)}</p>
+                          <p className="text-[11px] text-rose-700">{bd.reason}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onToggleBlockedDate(bd.date)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-bold hover:bg-rose-100"
+                        >
+                          Buka
+                        </button>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tambah / Edit Booking + Rundown & Shot List */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
               <h3 className="font-bold text-base">
-                {editingId ? 'Edit Jadwal Pemotretan' : 'Tambah Booking Baru'}
+                {editingId ? 'Edit Jadwal Pemotretan & Rundown' : 'Tambah Booking Baru'}
               </h3>
               <button onClick={() => setModalOpen(false)} className="p-1 rounded-lg hover:bg-white/10">
                 <X className="w-5 h-5" />
@@ -562,6 +713,17 @@ export const BookingPage: React.FC<BookingPageProps> = ({
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+              {formBlockedInfo && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 flex items-start gap-3 text-rose-900 text-xs">
+                  <Ban className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      Tanggal {formatDateID(form.date)} ditandai TUTUP ({formBlockedInfo.reason}).
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {dateConflicts.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-amber-900">
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
@@ -751,7 +913,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-[#334155] mb-1">
-                    Nama WO / Pemberi Referral
+                    Nama WO / Partner
                   </label>
                   <input
                     placeholder="Opsional (mis: WO Anggun)"
@@ -801,9 +963,118 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                 </div>
               </div>
 
+              {/* Moodboard, Rundown & Family Shot List */}
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#1B365D] mb-1">
+                    Link Moodboard / Referensi Foto (Pinterest / G-Drive)
+                  </label>
+                  <input
+                    placeholder="https://pinterest.com/..."
+                    value={form.moodboardLink || ''}
+                    onChange={(e) => setForm({ ...form, moodboardLink: e.target.value })}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#1B365D] flex items-center gap-1.5">
+                      <ListChecks className="w-3.5 h-3.5" /> Rundown Acara Hari-H
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addRundownRow}
+                      className="text-xs font-bold text-[#1B365D] hover:underline"
+                    >
+                      + Tambah Jam
+                    </button>
+                  </div>
+                  {(form.rundownItems || []).map((rd, idx) => (
+                    <div key={rd.id} className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        placeholder="08:00"
+                        value={rd.time}
+                        onChange={(e) => {
+                          const next = [...(form.rundownItems || [])];
+                          next[idx] = { ...rd, time: e.target.value };
+                          setForm({ ...form, rundownItems: next });
+                        }}
+                        className="col-span-3 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        placeholder="Kegiatan (mis: Akad Nikah)"
+                        value={rd.activity}
+                        onChange={(e) => {
+                          const next = [...(form.rundownItems || [])];
+                          next[idx] = { ...rd, activity: e.target.value };
+                          setForm({ ...form, rundownItems: next });
+                        }}
+                        className="col-span-8 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            rundownItems: (form.rundownItems || []).filter((x) => x.id !== rd.id),
+                          })
+                        }
+                        className="col-span-1 text-rose-600 flex justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#1B365D] flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" /> Family &amp; VIP Shot List
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addShotRow}
+                      className="text-xs font-bold text-[#1B365D] hover:underline"
+                    >
+                      + Tambah Daftar Foto
+                    </button>
+                  </div>
+                  {(form.familyShotList || []).map((sh, idx) => (
+                    <div key={sh.id} className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        placeholder="Mis: Mempelai + Orang Tua Kandung Kedua Pihak"
+                        value={sh.groupName}
+                        onChange={(e) => {
+                          const next = [...(form.familyShotList || [])];
+                          next[idx] = { ...sh, groupName: e.target.value };
+                          setForm({ ...form, familyShotList: next });
+                        }}
+                        className="col-span-11 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            familyShotList: (form.familyShotList || []).filter(
+                              (x) => x.id !== sh.id
+                            ),
+                          })
+                        }
+                        className="col-span-1 text-rose-600 flex justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-[#334155] mb-1">
-                  Catatan Teknis / Moodboard
+                  Catatan Teknis Tambahan
                 </label>
                 <textarea
                   rows={2}

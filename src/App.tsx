@@ -50,6 +50,7 @@ import { DocumentPrintModal } from './components/DocumentPrintModal';
 import { StudioSettingsModal } from './components/StudioSettingsModal';
 import { GoogleSyncModal } from './components/GoogleSyncModal';
 import { TeamSyncModal } from './components/TeamSyncModal';
+import { AdminLockGate } from './components/AdminLockGate';
 import { DashboardPage } from './pages/DashboardPage';
 import { BookingPage } from './pages/BookingPage';
 import { BillingPage } from './pages/BillingPage';
@@ -61,6 +62,7 @@ import { CalculatorPage } from './pages/CalculatorPage';
 import { ReportsAnalyticsPage } from './pages/ReportsAnalyticsPage';
 import { ClientPortalPage } from './pages/ClientPortalPage';
 import { PublicBookingPortalPage } from './pages/PublicBookingPortalPage';
+import { CrewPortalPage } from './pages/CrewPortalPage';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -69,6 +71,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 const STORAGE_KEY = 'lekas_rindu_erp_v1';
 const USER_STORAGE_KEY = 'lekas_rindu_google_user';
+const ADMIN_UNLOCK_KEY = 'lekas_rindu_admin_unlocked';
 
 function loadInitialData(): AppData {
   try {
@@ -97,6 +100,7 @@ export default function App() {
   const encodedPortal = urlParams.get('p');
   const orderMode = urlParams.get('order');
   const preselectedPkg = urlParams.get('pkg');
+  const crewId = urlParams.get('crew');
 
   if (orderMode) {
     return (
@@ -105,6 +109,10 @@ export default function App() {
         preselectedPackageId={preselectedPkg}
       />
     );
+  }
+
+  if (crewId) {
+    return <CrewPortalPage freelancerId={crewId} workspaceId={portalWs} />;
   }
 
   if (portalId || encodedPortal) {
@@ -125,6 +133,10 @@ function AdminWorkspace() {
   const [activeTab, setActiveTab] = useState<MenuTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileLogoError, setMobileLogoError] = useState(false);
+
+  const [adminUnlocked, setAdminUnlocked] = useState<boolean>(
+    () => sessionStorage.getItem(ADMIN_UNLOCK_KEY) === '1'
+  );
 
   const [waPayload, setWaPayload] = useState<WhatsAppPayload | null>(null);
   const [printDoc, setPrintDoc] = useState<BillingDoc | null>(null);
@@ -523,6 +535,19 @@ function AdminWorkspace() {
     }));
   };
 
+  const handleToggleBlockedDate = (date: string, reason = 'Full Booked / Libur Tim') => {
+    setData((prev) => {
+      const current = prev.blockedDates || [];
+      const exists = current.some((bd) => bd.date === date);
+      return {
+        ...prev,
+        blockedDates: exists
+          ? current.filter((bd) => bd.date !== date)
+          : [...current, { date, reason }],
+      };
+    });
+  };
+
   const handleToggleReferralPaid = (bookingId: string) => {
     setData((prev) => ({
       ...prev,
@@ -733,11 +758,36 @@ function AdminWorkspace() {
   };
 
   const handleSaveSettings = (studioSettings: StudioSettings) => {
+    if (studioSettings.adminPin?.trim() || studioSettings.adminWhitelistEmails?.trim()) {
+      sessionStorage.setItem(ADMIN_UNLOCK_KEY, '1');
+      setAdminUnlocked(true);
+    }
     setData((prev) => ({ ...prev, studioSettings }));
+  };
+
+  const hasAdminLock = Boolean(
+    data.studioSettings.adminPin?.trim() || data.studioSettings.adminWhitelistEmails?.trim()
+  );
+
+  const handleUnlockAdmin = () => {
+    sessionStorage.setItem(ADMIN_UNLOCK_KEY, '1');
+    setAdminUnlocked(true);
+  };
+
+  const handleLockAdmin = () => {
+    sessionStorage.removeItem(ADMIN_UNLOCK_KEY);
+    setAdminUnlocked(false);
   };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
+      <AdminLockGate
+        studio={data.studioSettings}
+        googleClientId={googleClientId}
+        isUnlocked={adminUnlocked}
+        onUnlock={handleUnlockAdmin}
+      />
+
       <div className={printDoc ? 'print:hidden' : ''}>
         <Sidebar
           activeTab={activeTab}
@@ -753,6 +803,8 @@ function AdminWorkspace() {
           onlineAdminsCount={onlineAdmins.length}
           canInstallPwa={Boolean(deferredPwaPrompt)}
           onInstallPwa={handleInstallPwa}
+          hasAdminLock={hasAdminLock}
+          onLockAdmin={handleLockAdmin}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
@@ -818,12 +870,14 @@ function AdminWorkspace() {
                 bookings={data.bookings}
                 billingDocs={data.billingDocs}
                 studioSettings={data.studioSettings}
+                blockedDates={data.blockedDates || []}
                 workspaceId={sbConfig.workspaceId}
                 packages={data.packages}
                 freelancers={data.freelancers}
                 clients={data.clients}
                 onSaveBooking={handleSaveBooking}
                 onDeleteBooking={handleDeleteBooking}
+                onToggleBlockedDate={handleToggleBlockedDate}
                 onOpenWA={setWaPayload}
                 triggerNewModal={triggerBookingModal}
                 onConsumeTrigger={() => setTriggerBookingModal(false)}
@@ -853,6 +907,7 @@ function AdminWorkspace() {
                 freelanceFees={data.freelanceFees}
                 expenses={data.expenses}
                 bookings={data.bookings}
+                workspaceId={sbConfig.workspaceId}
                 onSaveFreelancer={handleSaveFreelancer}
                 onDeleteFreelancer={handleDeleteFreelancer}
                 onSaveFee={handleSaveFee}
@@ -951,6 +1006,7 @@ function AdminWorkspace() {
             expenses: [],
             gears: [],
             printOrders: [],
+            blockedDates: [],
           }));
         }}
         onClose={() => setSettingsModalMode(null)}
