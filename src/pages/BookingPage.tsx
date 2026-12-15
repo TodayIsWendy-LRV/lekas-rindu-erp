@@ -721,7 +721,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                 >
                   <option value="">-- Pilih Paket --</option>
                   {packages
-                    .filter((p) => p.type === 'Paket Utama')
+                    .filter((p) => p.type !== 'Add-On')
                     .map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}

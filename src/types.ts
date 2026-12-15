@@ -77,9 +77,12 @@ export interface Client {
 export interface PackageItem {
   id: string;
   name: string;
-  type: 'Paket Utama' | 'Add-On';
+  type: 'Paket Utama' | 'Add-On' | 'Paket Khusus';
   category: EventCategory | 'Semua';
   price: number;
+  basePrice?: number;
+  accommodationFee?: number;
+  clientLabel?: string;
   workHours: number;
   editedPhotos: string;
   printDeliverables: string;

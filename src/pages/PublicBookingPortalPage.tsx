@@ -160,7 +160,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
         setBookedSlots(res.bookedSlots);
         const mainPkgs = res.packages.filter((p) => p.type === 'Paket Utama');
         const pre = preselectedPackageId
-          ? mainPkgs.find((p) => p.id === preselectedPackageId)
+          ? res.packages.find((p) => p.id === preselectedPackageId)
           : mainPkgs[0];
         if (pre) {
           setMainPackageId(pre.id);
@@ -181,7 +181,7 @@ export const PublicBookingPortalPage: React.FC<PublicBookingPortalPageProps> = (
     [packages]
   );
 
-  const selectedMainPkg = mainPackages.find((p) => p.id === mainPackageId) || null;
+  const selectedMainPkg = packages.find((p) => p.id === mainPackageId) || null;
   const isLockedSinglePackage = Boolean(
     preselectedPackageId && selectedMainPkg && selectedMainPkg.id === preselectedPackageId
   );
