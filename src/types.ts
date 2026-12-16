@@ -206,12 +206,13 @@ export interface FreelanceFee {
   sessionType?: string;
   date: string;
   amount: number;
-  status: 'Belum Dibayar' | 'Sudah Transfer';
+  status: 'Belum Dibayar' | 'DP Masuk' | 'Sudah Transfer';
   paidDate?: string;
   notes?: string;
   receiptDataUrl?: string;
   receiptFileName?: string;
   slipNumber?: string;
+  payments?: PaymentRecord[];
 }
 
 export type ExpenseCategory =

@@ -1,4 +1,4 @@
-import type { BillingDoc, DocStatus, EditingStage } from '../types';
+import type { BillingDoc, DocStatus, EditingStage, FreelanceFee } from '../types';
 
 export const BULAN_INDONESIA = [
   'Januari',
@@ -92,6 +92,18 @@ export function calculateDocTotals(doc: BillingDoc) {
   const paid = (doc.payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
   const remaining = Math.max(0, total - paid);
   return { subtotal, discount, total, paid, remaining };
+}
+
+export function calculateFeeTotals(fee: FreelanceFee) {
+  const total = Number(fee.amount) || 0;
+  if (fee.payments && fee.payments.length > 0) {
+    const paid = fee.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const remaining = Math.max(0, total - paid);
+    return { total, paid, remaining };
+  }
+  const paid = fee.status === 'Sudah Transfer' ? total : 0;
+  const remaining = Math.max(0, total - paid);
+  return { total, paid, remaining };
 }
 
 export function getStatusBadgeClass(status: DocStatus | EditingStage | string): string {

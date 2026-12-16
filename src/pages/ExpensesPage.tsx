@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   Shuffle,
   MessageCircle,
+  CreditCard,
   X,
 } from 'lucide-react';
 import type {
@@ -25,9 +26,11 @@ import type {
   ExpenseCategory,
   FreelanceFee,
   Freelancer,
+  PaymentRecord,
 } from '../types';
 import {
   BULAN_INDONESIA,
+  calculateFeeTotals,
   formatDateID,
   formatRupiah,
   generateId,
@@ -124,6 +127,14 @@ function compressReceiptImage(file: File): Promise<string> {
   });
 }
 
+function getLatestFeeReceipt(fee: FreelanceFee): string | null {
+  if (fee.payments && fee.payments.length > 0) {
+    const found = [...fee.payments].reverse().find((p) => Boolean(p.receiptDataUrl));
+    if (found?.receiptDataUrl) return found.receiptDataUrl;
+  }
+  return fee.receiptDataUrl || null;
+}
+
 export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   freelancers,
   freelanceFees,
@@ -159,10 +170,15 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     requireGoogleAuth: false,
   });
 
+  // Modal Catat Fee Baru (dengan pilihan Belum Dibayar / Bayar DP Dulu / Langsung Lunas)
   const [feeModal, setFeeModal] = useState(false);
   const [feeSessionChoice, setFeeSessionChoice] = useState('Wedding');
   const [feeCustomSession, setFeeCustomSession] = useState('');
   const [autoAttachToBooking, setAutoAttachToBooking] = useState(true);
+  const [initialPayMode, setInitialPayMode] = useState<'unpaid' | 'dp' | 'full'>('unpaid');
+  const [initialDpAmount, setInitialDpAmount] = useState(0);
+  const [initialPayMethod, setInitialPayMethod] = useState('Transfer Bank Jago');
+  const [initialPayDate, setInitialPayDate] = useState(getTodayISO());
   const [feeForm, setFeeForm] = useState<Omit<FreelanceFee, 'id'>>({
     freelancerId: '',
     freelancerName: '',
@@ -178,8 +194,26 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     receiptFileName: '',
   });
 
+  // Modal Manajemen Pembayaran / DP Fee Kru
+  const [payModalFeeId, setPayModalFeeId] = useState<string | null>(null);
+  const [feePayForm, setFeePayForm] = useState({
+    label: 'DP Fee Kru',
+    amount: 0,
+    date: getTodayISO(),
+    method: 'Transfer Bank Jago',
+    receiptDataUrl: '',
+    receiptFileName: '',
+  });
+  const feePayReceiptRef = useRef<HTMLInputElement>(null);
+  const existingPayReceiptRef = useRef<HTMLInputElement>(null);
+  const [existingPayTargetId, setExistingPayTargetId] = useState<string | null>(null);
+
   const [uploadingFeeReceipt, setUploadingFeeReceipt] = useState(false);
-  const [previewFeeReceipt, setPreviewFeeReceipt] = useState<FreelanceFee | null>(null);
+  const [previewReceiptModal, setPreviewReceiptModal] = useState<{
+    title: string;
+    subtitle: string;
+    url: string;
+  } | null>(null);
   const feeModalReceiptRef = useRef<HTMLInputElement>(null);
   const rowReceiptInputRef = useRef<HTMLInputElement>(null);
   const [rowReceiptTargetId, setRowReceiptTargetId] = useState<string | null>(null);
@@ -241,9 +275,14 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     const firstBkg = bookings[0];
     const initSession = firstBkg?.category || 'Wedding';
     const isStd = SESSION_OPTIONS.includes(initSession) && initSession !== 'Isi Manual';
+    const baseRate = firstCrew?.standardRate || 1000000;
     setFeeSessionChoice(isStd ? initSession : 'Isi Manual');
     setFeeCustomSession(isStd ? '' : initSession);
     setAutoAttachToBooking(true);
+    setInitialPayMode('unpaid');
+    setInitialDpAmount(Math.round(baseRate * 0.5));
+    setInitialPayMethod('Transfer Bank Jago');
+    setInitialPayDate(getTodayISO());
     setFeeForm({
       freelancerId: firstCrew?.id || '',
       freelancerName: firstCrew?.name || '',
@@ -252,13 +291,26 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       eventLabel: firstBkg ? `${initSession} ${firstBkg.clientName}` : '',
       sessionType: initSession,
       date: firstBkg?.date || getTodayISO(),
-      amount: firstCrew?.standardRate || 1000000,
+      amount: baseRate,
       status: 'Belum Dibayar',
       notes: '',
       receiptDataUrl: '',
       receiptFileName: '',
     });
     setFeeModal(true);
+  };
+
+  const openPayModal = (fee: FreelanceFee) => {
+    const { paid, remaining } = calculateFeeTotals(fee);
+    setPayModalFeeId(fee.id);
+    setFeePayForm({
+      label: paid === 0 ? 'DP Fee Kru' : 'Pelunasan Fee',
+      amount: paid === 0 ? Math.round(fee.amount * 0.5) : remaining,
+      date: getTodayISO(),
+      method: 'Transfer Bank Jago',
+      receiptDataUrl: '',
+      receiptFileName: '',
+    });
   };
 
   const openNewExpense = (exp?: Expense) => {
@@ -374,9 +426,10 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         ...prev,
         receiptDataUrl: url,
         receiptFileName: file.name,
-        status: 'Sudah Transfer',
-        paidDate: prev.paidDate || getTodayISO(),
       }));
+      if (initialPayMode === 'unpaid') {
+        setInitialPayMode('full');
+      }
     } catch {
       alert('Gagal memproses foto bukti transfer.');
     } finally {
@@ -397,13 +450,37 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     try {
       setUploadingFeeReceipt(true);
       const url = await compressReceiptImage(file);
+      const existingPayments = targetFee.payments || [];
+      const updatedPayments: PaymentRecord[] =
+        existingPayments.length > 0
+          ? existingPayments.map((p, idx) =>
+              idx === existingPayments.length - 1
+                ? { ...p, receiptDataUrl: url, receiptFileName: file.name }
+                : p
+            )
+          : [
+              {
+                id: generateId('fpay'),
+                label: 'Pelunasan Fee',
+                amount: targetFee.amount,
+                date: targetFee.paidDate || getTodayISO(),
+                method: 'Transfer Bank Jago',
+                receiptDataUrl: url,
+                receiptFileName: file.name,
+              },
+            ];
+      const nextFee: FreelanceFee = {
+        ...targetFee,
+        receiptDataUrl: url,
+        receiptFileName: file.name,
+        payments: updatedPayments,
+      };
+      const { remaining, paid } = calculateFeeTotals(nextFee);
       onSaveFee(
         {
-          ...targetFee,
-          receiptDataUrl: url,
-          receiptFileName: file.name,
-          status: 'Sudah Transfer',
-          paidDate: targetFee.paidDate || getTodayISO(),
+          ...nextFee,
+          status: remaining === 0 ? 'Sudah Transfer' : paid > 0 ? 'DP Masuk' : 'Belum Dibayar',
+          paidDate: nextFee.paidDate || getTodayISO(),
         },
         false
       );
@@ -413,6 +490,172 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       setUploadingFeeReceipt(false);
       setRowReceiptTargetId(null);
     }
+  };
+
+  const payModalFee = freelanceFees.find((f) => f.id === payModalFeeId) || null;
+
+  const handleSelectPayModalReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Ukuran file maksimal 10 MB.');
+      return;
+    }
+    try {
+      setUploadingFeeReceipt(true);
+      const url = await compressReceiptImage(file);
+      setFeePayForm((prev) => ({
+        ...prev,
+        receiptDataUrl: url,
+        receiptFileName: file.name,
+      }));
+    } catch {
+      alert('Gagal memproses foto resi.');
+    } finally {
+      setUploadingFeeReceipt(false);
+    }
+  };
+
+  const handleReplaceExistingPayReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !payModalFee || !existingPayTargetId) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Ukuran file maksimal 10 MB.');
+      return;
+    }
+    try {
+      setUploadingFeeReceipt(true);
+      const url = await compressReceiptImage(file);
+      const updatedPayments = (payModalFee.payments || []).map((p) =>
+        p.id === existingPayTargetId
+          ? { ...p, receiptDataUrl: url, receiptFileName: file.name }
+          : p
+      );
+      onSaveFee(
+        {
+          ...payModalFee,
+          payments: updatedPayments,
+          receiptDataUrl: url,
+          receiptFileName: file.name,
+        },
+        false
+      );
+    } catch {
+      alert('Gagal mengunggah bukti transfer.');
+    } finally {
+      setUploadingFeeReceipt(false);
+      setExistingPayTargetId(null);
+    }
+  };
+
+  const handleAddFeePayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payModalFee || feePayForm.amount <= 0) return;
+
+    const newPayment: PaymentRecord = {
+      id: generateId('fpay'),
+      label: feePayForm.label.trim() || 'Pembayaran Fee',
+      amount: feePayForm.amount,
+      date: feePayForm.date,
+      method: feePayForm.method,
+      receiptDataUrl: feePayForm.receiptDataUrl || undefined,
+      receiptFileName: feePayForm.receiptFileName || undefined,
+    };
+
+    const currentPayments =
+      payModalFee.payments && payModalFee.payments.length > 0
+        ? payModalFee.payments
+        : payModalFee.status === 'Sudah Transfer'
+        ? [
+            {
+              id: generateId('fpay'),
+              label: 'Pembayaran Sebelumnya',
+              amount: payModalFee.amount,
+              date: payModalFee.paidDate || payModalFee.date,
+              method: 'Transfer Bank Jago',
+              receiptDataUrl: payModalFee.receiptDataUrl,
+              receiptFileName: payModalFee.receiptFileName,
+            },
+          ]
+        : [];
+
+    const updatedPayments = [...currentPayments, newPayment];
+    const draftFee: FreelanceFee = {
+      ...payModalFee,
+      payments: updatedPayments,
+      receiptDataUrl: feePayForm.receiptDataUrl || payModalFee.receiptDataUrl,
+      receiptFileName: feePayForm.receiptFileName || payModalFee.receiptFileName,
+    };
+    const { paid, remaining } = calculateFeeTotals(draftFee);
+    const nextStatus: FreelanceFee['status'] =
+      remaining === 0 ? 'Sudah Transfer' : paid > 0 ? 'DP Masuk' : 'Belum Dibayar';
+
+    onSaveFee(
+      {
+        ...draftFee,
+        status: nextStatus,
+        paidDate: feePayForm.date,
+      },
+      false
+    );
+
+    if (feePayReceiptRef.current) feePayReceiptRef.current.value = '';
+    setFeePayForm({
+      label: remaining > 0 ? 'Pelunasan Fee' : 'Pembayaran Tambahan',
+      amount: remaining,
+      date: getTodayISO(),
+      method: 'Transfer Bank Jago',
+      receiptDataUrl: '',
+      receiptFileName: '',
+    });
+  };
+
+  const handleRemoveFeePayment = (paymentId: string) => {
+    if (!payModalFee) return;
+    const updatedPayments = (payModalFee.payments || []).filter((p) => p.id !== paymentId);
+    const draftFee: FreelanceFee = {
+      ...payModalFee,
+      payments: updatedPayments,
+    };
+    const { paid, remaining } = calculateFeeTotals(draftFee);
+    const nextStatus: FreelanceFee['status'] =
+      remaining === 0 && paid > 0
+        ? 'Sudah Transfer'
+        : paid > 0
+        ? 'DP Masuk'
+        : 'Belum Dibayar';
+
+    onSaveFee(
+      {
+        ...draftFee,
+        status: nextStatus,
+        paidDate: paid > 0 ? updatedPayments[updatedPayments.length - 1]?.date : undefined,
+      },
+      false
+    );
+  };
+
+  const handleQuickFullPayFee = (fee: FreelanceFee) => {
+    const { paid, remaining } = calculateFeeTotals(fee);
+    if (remaining <= 0) return;
+    const currentPayments = fee.payments || [];
+    const newPay: PaymentRecord = {
+      id: generateId('fpay'),
+      label: paid > 0 ? 'Pelunasan Fee' : 'Pelunasan Langsung',
+      amount: remaining,
+      date: getTodayISO(),
+      method: 'Transfer Bank Jago',
+    };
+    onSaveFee(
+      {
+        ...fee,
+        payments: [...currentPayments, newPay],
+        status: 'Sudah Transfer',
+        paidDate: getTodayISO(),
+      },
+      false
+    );
   };
 
   const filteredExpenses = useMemo(() => {
@@ -427,12 +670,13 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
   }, [expenses, monthFilter, catFilter]);
 
   const feeSummary = useMemo(() => {
-    const unpaid = freelanceFees
-      .filter((f) => f.status === 'Belum Dibayar')
-      .reduce((s, f) => s + f.amount, 0);
-    const paid = freelanceFees
-      .filter((f) => f.status === 'Sudah Transfer')
-      .reduce((s, f) => s + f.amount, 0);
+    let unpaid = 0;
+    let paid = 0;
+    freelanceFees.forEach((f) => {
+      const totals = calculateFeeTotals(f);
+      unpaid += totals.remaining;
+      paid += totals.paid;
+    });
     return { unpaid, paid };
   }, [freelanceFees]);
 
@@ -445,12 +689,52 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       : feeForm.eventLabel.trim() || resolvedSession;
 
     const slipNum = `FEE-${String(freelanceFees.length + 1).padStart(3, '0')}`;
+    const totalFee = Number(feeForm.amount) || 0;
+
+    let payments: PaymentRecord[] = [];
+    let status: FreelanceFee['status'] = 'Belum Dibayar';
+    let paidDate: string | undefined;
+
+    if (initialPayMode === 'dp' && initialDpAmount > 0) {
+      const dpVal = Math.min(totalFee, initialDpAmount);
+      payments = [
+        {
+          id: generateId('fpay'),
+          label: 'DP Fee Kru',
+          amount: dpVal,
+          date: initialPayDate,
+          method: initialPayMethod,
+          receiptDataUrl: feeForm.receiptDataUrl || undefined,
+          receiptFileName: feeForm.receiptFileName || undefined,
+        },
+      ];
+      status = dpVal >= totalFee ? 'Sudah Transfer' : 'DP Masuk';
+      paidDate = initialPayDate;
+    } else if (initialPayMode === 'full' && totalFee > 0) {
+      payments = [
+        {
+          id: generateId('fpay'),
+          label: 'Pelunasan Langsung',
+          amount: totalFee,
+          date: initialPayDate,
+          method: initialPayMethod,
+          receiptDataUrl: feeForm.receiptDataUrl || undefined,
+          receiptFileName: feeForm.receiptFileName || undefined,
+        },
+      ];
+      status = 'Sudah Transfer';
+      paidDate = initialPayDate;
+    }
+
     const newFee: FreelanceFee = {
       id: generateId('fee'),
       ...feeForm,
       sessionType: resolvedSession,
       eventLabel: resolvedLabel,
       slipNumber: slipNum,
+      status,
+      paidDate,
+      payments,
     };
     onSaveFee(newFee, true);
     if (autoAttachToBooking && feeForm.bookingId && feeForm.freelancerId && onAttachCrewToBooking) {
@@ -467,7 +751,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
             Pengeluaran &amp; Fee Freelance
           </h2>
           <p className="text-xs text-[#64748B]">
-            Terhubung langsung ke Profit Bersih Studio, Slip Invoice Freelance, &amp; Portal Kru Terkunci
+            Terhubung langsung ke Profit Bersih Studio, Pelunasan / DP Fee Kru, &amp; Portal Kru Terkunci
           </p>
         </div>
 
@@ -495,13 +779,13 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 shadow-sm">
-              <p className="text-xs font-bold text-[#64748B]">Fee Kru Belum Dibayar</p>
+              <p className="text-xs font-bold text-[#64748B]">Sisa Fee Belum Dibayar</p>
               <p className="text-xl font-extrabold text-[#B91C1C] mt-1 tabular-nums">
                 {formatRupiah(feeSummary.unpaid)}
               </p>
             </div>
             <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 shadow-sm">
-              <p className="text-xs font-bold text-[#64748B]">Fee Kru Sudah Transfer</p>
+              <p className="text-xs font-bold text-[#64748B]">Total Fee Sudah Ditransfer (DP + Lunas)</p>
               <p className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
                 {formatRupiah(feeSummary.paid)}
               </p>
@@ -538,12 +822,12 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 Daftar Penugasan &amp; Pelunasan Fee Freelance
               </h3>
             </div>
-            <table className="w-full text-left border-collapse min-w-[900px]">
+            <table className="w-full text-left border-collapse min-w-[940px]">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase text-[#64748B]">
                   <th className="py-3 px-4">Nama Kru</th>
                   <th className="py-3 px-4">Acara / Sesi &amp; Tanggal</th>
-                  <th className="py-3 px-4 text-right">Nominal Fee</th>
+                  <th className="py-3 px-4 text-right">Rincian Fee</th>
                   <th className="py-3 px-4">Status &amp; Bukti</th>
                   <th className="py-3 px-4 text-right">Aksi &amp; Slip</th>
                 </tr>
@@ -551,120 +835,116 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
               <tbody className="divide-y divide-[#E2E8F0] text-sm">
                 {[...freelanceFees]
                   .sort((a, b) => b.date.localeCompare(a.date))
-                  .map((fee) => (
-                    <tr key={fee.id} className="hover:bg-[#F8FAFC]">
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-[#1E293B]">{fee.freelancerName}</p>
-                        <p className="text-xs text-[#64748B]">{fee.role}</p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-medium text-[#334155]">{fee.eventLabel}</p>
-                          {fee.sessionType && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#1B365D]/10 text-[#1B365D] text-[10px] font-bold">
-                              {fee.sessionType}
+                  .map((fee) => {
+                    const { total, paid, remaining } = calculateFeeTotals(fee);
+                    const receiptUrl = getLatestFeeReceipt(fee);
+                    return (
+                      <tr key={fee.id} className="hover:bg-[#F8FAFC]">
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-[#1E293B]">{fee.freelancerName}</p>
+                          <p className="text-xs text-[#64748B]">{fee.role}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-medium text-[#334155]">{fee.eventLabel}</p>
+                            {fee.sessionType && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#1B365D]/10 text-[#1B365D] text-[10px] font-bold">
+                                {fee.sessionType}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#64748B] mt-0.5">{formatDateID(fee.date)}</p>
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums">
+                          <p className="font-bold text-[#1B365D]">{formatRupiah(total)}</p>
+                          {paid > 0 && remaining > 0 && (
+                            <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                              Masuk: {formatRupiah(paid)} • Sisa: {formatRupiah(remaining)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadgeClass(
+                                fee.status
+                              )}`}
+                            >
+                              {fee.status}
                             </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-[#64748B] mt-0.5">{formatDateID(fee.date)}</p>
-                      </td>
-                      <td className="py-3 px-4 text-right font-bold text-[#1B365D] tabular-nums">
-                        {formatRupiah(fee.amount)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${getStatusBadgeClass(
-                              fee.status
-                            )}`}
-                          >
-                            {fee.status}
-                          </span>
-                          {fee.receiptDataUrl ? (
+                            {receiptUrl ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewReceiptModal({
+                                    title: `Bukti Transfer Fee — ${fee.freelancerName}`,
+                                    subtitle: `${fee.eventLabel} • ${formatRupiah(paid || total)}`,
+                                    url: receiptUrl,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1B365D]/10 text-[#1B365D] text-[11px] font-bold hover:bg-[#1B365D]/20"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Resi</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={uploadingFeeReceipt}
+                                onClick={() => {
+                                  setRowReceiptTargetId(fee.id);
+                                  rowReceiptInputRef.current?.click();
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-[#1B365D] text-[#1B365D] text-[11px] font-bold hover:bg-[#1B365D]/5"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>+ Bukti</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setPreviewFeeReceipt(fee)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1B365D]/10 text-[#1B365D] text-[11px] font-bold hover:bg-[#1B365D]/20"
+                              onClick={() => openPayModal(fee)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold hover:bg-amber-100"
+                              title="Bayar DP atau Pelunasan Bertahap"
                             >
-                              <Eye className="w-3 h-3" />
-                              <span>Resi</span>
+                              <CreditCard className="w-3.5 h-3.5" />
+                              <span>Bayar / DP</span>
                             </button>
-                          ) : (
                             <button
                               type="button"
-                              disabled={uploadingFeeReceipt}
-                              onClick={() => {
-                                setRowReceiptTargetId(fee.id);
-                                rowReceiptInputRef.current?.click();
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-[#1B365D] text-[#1B365D] text-[11px] font-bold hover:bg-[#1B365D]/5"
+                              onClick={() => onPreviewSlip(fee)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-[#1B365D] text-[11px] font-bold hover:bg-slate-200"
+                              title="Lihat / Cetak Slip Fee Freelance"
                             >
-                              <Upload className="w-3 h-3" />
-                              <span>+ Bukti</span>
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Slip Fee</span>
                             </button>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onPreviewSlip(fee)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-[#1B365D] text-[11px] font-bold hover:bg-slate-200"
-                            title="Lihat / Cetak Invoice Simpel Freelance"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Slip Fee</span>
-                          </button>
-                          {fee.receiptDataUrl && (
+                            {remaining > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickFullPayFee(fee)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700"
+                                title="Lunasi Sisa Sekaligus"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Lunas</span>
+                              </button>
+                            )}
                             <button
-                              type="button"
-                              onClick={() => {
-                                setRowReceiptTargetId(fee.id);
-                                rowReceiptInputRef.current?.click();
-                              }}
-                              className="px-2 py-1.5 rounded-lg border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] hover:bg-slate-50"
-                              title="Ganti Bukti Transfer"
+                              onClick={() => onDeleteFee(fee.id)}
+                              className="p-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
                             >
-                              Ganti Resi
+                              <Trash2 className="w-4 h-4" />
                             </button>
-                          )}
-                          <button
-                            onClick={() =>
-                              onSaveFee(
-                                {
-                                  ...fee,
-                                  status:
-                                    fee.status === 'Belum Dibayar'
-                                      ? 'Sudah Transfer'
-                                      : 'Belum Dibayar',
-                                  paidDate:
-                                    fee.status === 'Belum Dibayar' ? getTodayISO() : undefined,
-                                },
-                                false
-                              )
-                            }
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${
-                              fee.status === 'Belum Dibayar'
-                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                : 'bg-slate-100 text-[#475569] hover:bg-slate-200'
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>
-                              {fee.status === 'Belum Dibayar' ? 'Tandai Lunas' : 'Batalkan'}
-                            </span>
-                          </button>
-                          <button
-                            onClick={() => onDeleteFee(fee.id)}
-                            className="p-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -931,7 +1211,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 />
               </div>
 
-              {/* Keamanan Akses Portal Kru */}
               <div className="p-3.5 rounded-xl bg-[#1B365D]/5 border border-[#1B365D]/20 space-y-2.5">
                 <p className="text-xs font-extrabold text-[#1B365D] flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" />
@@ -983,6 +1262,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         </div>
       )}
 
+      {/* Modal Catat Fee Freelance Event (dengan pilihan Belum Dibayar / DP Dulu / Langsung Lunas) */}
       {feeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
@@ -1006,6 +1286,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                         role: fr.role,
                         amount: fr.standardRate,
                       });
+                      setInitialDpAmount(Math.round(fr.standardRate * 0.5));
                     }
                   }}
                   className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
@@ -1133,34 +1414,167 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-bold text-[#334155] mb-1">Nominal Fee (Rp)</label>
-                  <input
-                    type="number"
-                    required
-                    value={feeForm.amount}
-                    onChange={(e) => setFeeForm({ ...feeForm, amount: Number(e.target.value) || 0 })}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm font-bold tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#334155] mb-1">Status Awal</label>
-                  <select
-                    value={feeForm.status}
-                    onChange={(e) =>
-                      setFeeForm({
-                        ...feeForm,
-                        status: e.target.value as FreelanceFee['status'],
-                        paidDate: e.target.value === 'Sudah Transfer' ? getTodayISO() : undefined,
-                      })
-                    }
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1">Total Fee (Rp)</label>
+                <input
+                  type="number"
+                  required
+                  value={feeForm.amount}
+                  onChange={(e) => {
+                    const val = Number(e.target.value) || 0;
+                    setFeeForm({ ...feeForm, amount: val });
+                    setInitialDpAmount(Math.round(val * 0.5));
+                  }}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm font-bold tabular-nums"
+                />
+              </div>
+
+              {/* Skema Pembayaran Fee: Belum Dibayar / Bayar DP Dulu / Langsung Lunas */}
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+                <label className="block text-xs font-bold text-[#1B365D]">
+                  Skema Pembayaran ke Kru
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setInitialPayMode('unpaid')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition-all ${
+                      initialPayMode === 'unpaid'
+                        ? 'bg-[#1B365D] text-white border-[#1B365D]'
+                        : 'bg-white text-[#334155] border-[#E2E8F0]'
+                    }`}
                   >
-                    <option value="Belum Dibayar">Belum Dibayar</option>
-                    <option value="Sudah Transfer">Sudah Transfer</option>
-                  </select>
+                    Belum Dibayar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInitialPayMode('dp')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition-all ${
+                      initialPayMode === 'dp'
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-white text-[#334155] border-[#E2E8F0]'
+                    }`}
+                  >
+                    Bayar DP Dulu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInitialPayMode('full')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition-all ${
+                      initialPayMode === 'full'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-[#334155] border-[#E2E8F0]'
+                    }`}
+                  >
+                    Langsung Lunas
+                  </button>
                 </div>
+
+                {initialPayMode !== 'unpaid' && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {initialPayMode === 'dp' && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-[#64748B] mb-1">
+                            Nominal DP (Rp)
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={1}
+                            value={initialDpAmount}
+                            onChange={(e) => setInitialDpAmount(Number(e.target.value) || 0)}
+                            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-[10px] font-bold text-[#64748B] mb-1">
+                          Tanggal Transfer
+                        </label>
+                        <input
+                          type="date"
+                          value={initialPayDate}
+                          onChange={(e) => setInitialPayDate(e.target.value)}
+                          className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div className={initialPayMode === 'full' ? 'sm:col-span-2' : ''}>
+                        <label className="block text-[10px] font-bold text-[#64748B] mb-1">
+                          Metode Transfer
+                        </label>
+                        <select
+                          value={initialPayMethod}
+                          onChange={(e) => setInitialPayMethod(e.target.value)}
+                          className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="Transfer Bank Jago">Transfer Bank Jago</option>
+                          <option value="Transfer Mandiri">Transfer Mandiri</option>
+                          <option value="Transfer BRI">Transfer BRI</option>
+                          <option value="Transfer BNI">Transfer BNI</option>
+                          <option value="QRIS">QRIS</option>
+                          <option value="Cash">Cash</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {initialPayMode === 'dp' && (
+                      <p className="text-[11px] font-semibold text-[#B45309] tabular-nums">
+                        Sisa yang akan dibayar nanti:{' '}
+                        {formatRupiah(Math.max(0, (Number(feeForm.amount) || 0) - initialDpAmount))}
+                      </p>
+                    )}
+
+                    <div className="p-2.5 rounded-xl bg-white border border-dashed border-[#CBD5E1]">
+                      <input
+                        ref={feeModalReceiptRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFeeModalReceiptChange}
+                        className="hidden"
+                      />
+                      {feeForm.receiptDataUrl ? (
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={feeForm.receiptDataUrl}
+                            alt="Preview Resi"
+                            className="w-10 h-10 rounded-lg object-cover border border-[#E2E8F0]"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-[#1B365D] truncate">
+                              {feeForm.receiptFileName || 'Bukti Transfer Terpilih'}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (feeModalReceiptRef.current) feeModalReceiptRef.current.value = '';
+                                setFeeForm({ ...feeForm, receiptDataUrl: '', receiptFileName: '' });
+                              }}
+                              className="text-[11px] font-bold text-rose-600 hover:underline"
+                            >
+                              Hapus Foto
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#64748B]">
+                            Upload bukti transfer (opsional)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={uploadingFeeReceipt}
+                            onClick={() => feeModalReceiptRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#1B365D]"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>{uploadingFeeReceipt ? 'Memproses...' : 'Pilih Bukti'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {feeForm.bookingId && (
@@ -1175,55 +1589,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 </label>
               )}
 
-              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
-                <input
-                  ref={feeModalReceiptRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFeeModalReceiptChange}
-                  className="hidden"
-                />
-                {feeForm.receiptDataUrl ? (
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={feeForm.receiptDataUrl}
-                      alt="Preview Resi"
-                      className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0]"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-[#1B365D] truncate">
-                        {feeForm.receiptFileName || 'Bukti Transfer Terpilih'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (feeModalReceiptRef.current) feeModalReceiptRef.current.value = '';
-                          setFeeForm({ ...feeForm, receiptDataUrl: '', receiptFileName: '' });
-                        }}
-                        className="text-[11px] font-bold text-rose-600 hover:underline"
-                      >
-                        Hapus Foto
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[#64748B]">
-                      Upload bukti transfer fee (opsional)
-                    </span>
-                    <button
-                      type="button"
-                      disabled={uploadingFeeReceipt}
-                      onClick={() => feeModalReceiptRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-bold text-[#1B365D]"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingFeeReceipt ? 'Memproses...' : 'Pilih Bukti'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
               <button
                 type="submit"
                 disabled={!feeForm.freelancerId || uploadingFeeReceipt}
@@ -1236,40 +1601,301 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         </div>
       )}
 
-      {previewFeeReceipt && previewFeeReceipt.receiptDataUrl && (
+      {/* Modal Manajemen Pembayaran & DP Fee Kru */}
+      {payModalFee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 bg-[#1B365D] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">
+                  Pembayaran &amp; DP Fee — {payModalFee.freelancerName}
+                </h3>
+                <p className="text-xs text-slate-200">{payModalFee.eventLabel}</p>
+              </div>
+              <button onClick={() => setPayModalFeeId(null)} className="p-1 rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5">
+              {(() => {
+                const { total, paid, remaining } = calculateFeeTotals(payModalFee);
+                return (
+                  <div className="grid grid-cols-3 gap-2 text-center p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Total Fee</p>
+                      <p className="text-xs font-extrabold text-[#1E293B] tabular-nums">
+                        {formatRupiah(total)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Sudah Transfer</p>
+                      <p className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                        {formatRupiah(paid)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-[#64748B] uppercase">Sisa Fee</p>
+                      <p className="text-xs font-extrabold text-[#B91C1C] tabular-nums">
+                        {formatRupiah(remaining)}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <input
+                ref={existingPayReceiptRef}
+                type="file"
+                accept="image/*"
+                onChange={handleReplaceExistingPayReceipt}
+                className="hidden"
+              />
+
+              <div className="space-y-2 max-h-52 overflow-y-auto">
+                <p className="text-xs font-bold text-[#334155]">Riwayat Transfer Fee ke Kru</p>
+                {(!payModalFee.payments || payModalFee.payments.length === 0) ? (
+                  <p className="text-xs text-[#64748B]">
+                    {payModalFee.status === 'Sudah Transfer'
+                      ? 'Fee sudah ditandai lunas sebelumnya.'
+                      : 'Belum ada pembayaran DP / pelunasan tercatat.'}
+                  </p>
+                ) : (
+                  payModalFee.payments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-[#E2E8F0] text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-[#1E293B]">{p.label}</p>
+                        <p className="text-[#64748B]">
+                          {formatDateID(p.date)} • {p.method}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <span className="font-bold text-emerald-700 tabular-nums">
+                          {formatRupiah(p.amount)}
+                        </span>
+                        {p.receiptDataUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewReceiptModal({
+                                  title: `Bukti ${p.label} — ${payModalFee.freelancerName}`,
+                                  subtitle: `${formatDateID(p.date)} • ${p.method} • ${formatRupiah(p.amount)}`,
+                                  url: p.receiptDataUrl!,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D]/10 text-[#1B365D] font-bold"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Lihat</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExistingPayTargetId(p.id);
+                                existingPayReceiptRef.current?.click();
+                              }}
+                              className="px-2 py-1 rounded-lg border border-[#E2E8F0] text-[#475569] font-semibold"
+                            >
+                              Ganti
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExistingPayTargetId(p.id);
+                              existingPayReceiptRef.current?.click();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-[#1B365D] text-[#1B365D] font-bold"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>+ Resi</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFeePayment(p.id)}
+                          className="text-rose-600 hover:text-rose-800 p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form onSubmit={handleAddFeePayment} className="space-y-3 pt-3 border-t border-[#E2E8F0]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#1B365D]">Catat Pembayaran Baru</p>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { remaining } = calculateFeeTotals(payModalFee);
+                        setFeePayForm((prev) => ({
+                          ...prev,
+                          label: 'DP Fee Kru',
+                          amount: Math.round((remaining || payModalFee.amount) * 0.5),
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold"
+                    >
+                      Set DP 50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { remaining } = calculateFeeTotals(payModalFee);
+                        setFeePayForm((prev) => ({
+                          ...prev,
+                          label: 'Pelunasan Fee',
+                          amount: remaining,
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold"
+                    >
+                      Pelunasan Sisa
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    required
+                    placeholder="Keterangan (mis: DP / Pelunasan)"
+                    value={feePayForm.label}
+                    onChange={(e) => setFeePayForm({ ...feePayForm, label: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    placeholder="Nominal (Rp)"
+                    value={feePayForm.amount}
+                    onChange={(e) =>
+                      setFeePayForm({ ...feePayForm, amount: Number(e.target.value) || 0 })
+                    }
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold tabular-nums"
+                  />
+                  <input
+                    required
+                    type="date"
+                    value={feePayForm.date}
+                    onChange={(e) => setFeePayForm({ ...feePayForm, date: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={feePayForm.method}
+                    onChange={(e) => setFeePayForm({ ...feePayForm, method: e.target.value })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
+                  >
+                    <option value="Transfer Bank Jago">Transfer Bank Jago</option>
+                    <option value="Transfer Mandiri">Transfer Mandiri</option>
+                    <option value="Transfer BRI">Transfer BRI</option>
+                    <option value="Transfer BNI">Transfer BNI</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="Cash">Cash</option>
+                  </select>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
+                  <input
+                    ref={feePayReceiptRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSelectPayModalReceipt}
+                    className="hidden"
+                  />
+                  {feePayForm.receiptDataUrl ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={feePayForm.receiptDataUrl}
+                        alt="Preview Resi"
+                        className="w-11 h-11 rounded-lg object-cover border border-[#E2E8F0]"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-bold text-[#1B365D] truncate">
+                          {feePayForm.receiptFileName || 'Bukti Transfer Terpilih'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (feePayReceiptRef.current) feePayReceiptRef.current.value = '';
+                            setFeePayForm({ ...feePayForm, receiptDataUrl: '', receiptFileName: '' });
+                          }}
+                          className="text-[11px] font-bold text-rose-600 hover:underline"
+                        >
+                          Hapus Foto
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[#64748B]">
+                        Lampirkan bukti resi transfer (opsional)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={uploadingFeeReceipt}
+                        onClick={() => feePayReceiptRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-bold text-[#1B365D]"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingFeeReceipt ? 'Memproses...' : 'Pilih Foto Resi'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={uploadingFeeReceipt}
+                  className="w-full py-2.5 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744] disabled:opacity-50"
+                >
+                  + Simpan Pembayaran Fee Kru
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewReceiptModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-lg overflow-hidden">
             <div className="px-5 py-4 bg-[#1B365D] text-white flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-sm">
-                  Bukti Transfer Fee — {previewFeeReceipt.freelancerName}
-                </h3>
-                <p className="text-xs text-slate-200">
-                  {previewFeeReceipt.eventLabel} • {formatRupiah(previewFeeReceipt.amount)}
-                </p>
+                <h3 className="font-bold text-sm">{previewReceiptModal.title}</h3>
+                <p className="text-xs text-slate-200">{previewReceiptModal.subtitle}</p>
               </div>
-              <button onClick={() => setPreviewFeeReceipt(null)} className="p-1 rounded-lg hover:bg-white/10">
+              <button onClick={() => setPreviewReceiptModal(null)} className="p-1 rounded-lg hover:bg-white/10">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 bg-[#F8FAFC] flex justify-center">
               <img
-                src={previewFeeReceipt.receiptDataUrl}
+                src={previewReceiptModal.url}
                 alt="Bukti Transfer Fee"
                 className="max-h-[65vh] object-contain rounded-xl border border-[#E2E8F0] bg-white"
               />
             </div>
             <div className="px-5 py-3.5 border-t border-[#E2E8F0] flex justify-end gap-2 bg-white">
               <a
-                href={previewFeeReceipt.receiptDataUrl}
-                download={`Bukti-Fee-${previewFeeReceipt.freelancerName}.jpg`}
+                href={previewReceiptModal.url}
+                download="Bukti-Transfer-Fee.jpg"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B365D] text-white text-xs font-bold"
               >
                 <Download className="w-4 h-4" />
                 <span>Download Bukti</span>
               </a>
               <button
-                onClick={() => setPreviewFeeReceipt(null)}
+                onClick={() => setPreviewReceiptModal(null)}
                 className="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold"
               >
                 Tutup

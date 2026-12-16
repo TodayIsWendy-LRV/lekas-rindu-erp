@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Printer, X, Camera } from 'lucide-react';
 import type { FreelanceFee, Freelancer, StudioSettings } from '../types';
-import { formatDateID, formatRupiah } from '../utils/formatters';
+import { calculateFeeTotals, formatDateID, formatRupiah } from '../utils/formatters';
 
 interface FreelanceSlipModalProps {
   fee: FreelanceFee | null;
@@ -22,7 +22,32 @@ export const FreelanceSlipModal: React.FC<FreelanceSlipModalProps> = ({
 
   const slipCode =
     fee.slipNumber || `FEE-${fee.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`;
-  const isPaid = fee.status === 'Sudah Transfer';
+  const { total, paid, remaining } = calculateFeeTotals(fee);
+  const isPaid = fee.status === 'Sudah Transfer' || (remaining === 0 && paid > 0);
+  const isDp = !isPaid && (fee.status === 'DP Masuk' || paid > 0);
+
+  const receipts: { id: string; label: string; amount: number; date: string; url: string }[] = [];
+  if (fee.payments && fee.payments.length > 0) {
+    fee.payments.forEach((p) => {
+      if (p.receiptDataUrl) {
+        receipts.push({
+          id: p.id,
+          label: p.label,
+          amount: p.amount,
+          date: p.date,
+          url: p.receiptDataUrl,
+        });
+      }
+    });
+  } else if (fee.receiptDataUrl) {
+    receipts.push({
+      id: fee.id,
+      label: fee.status,
+      amount: paid || total,
+      date: fee.paidDate || fee.date,
+      url: fee.receiptDataUrl,
+    });
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm overflow-y-auto print:static print:bg-white print:p-0 print:overflow-visible">
@@ -106,22 +131,24 @@ export const FreelanceSlipModal: React.FC<FreelanceSlipModalProps> = ({
               className={`px-4 py-1.5 border-2 rounded-lg font-extrabold tracking-widest text-xs uppercase -rotate-3 ${
                 isPaid
                   ? 'border-emerald-600 text-emerald-600'
+                  : isDp
+                  ? 'border-amber-600 text-amber-600'
                   : 'border-rose-600 text-rose-600'
               }`}
             >
-              {isPaid ? 'SUDAH TRANSFER' : 'BELUM DIBAYAR'}
+              {isPaid ? 'LUNAS / SUDAH TRANSFER' : isDp ? 'DP MASUK' : 'BELUM DIBAYAR'}
             </div>
           </div>
         </div>
 
-        <div className="py-5">
+        <div className="py-5 space-y-4">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F8FAFC] border-y border-[#E2E8F0] text-[11px] font-bold uppercase text-[#475569]">
                 <th className="py-2.5 px-3">Penugasan Event</th>
                 <th className="py-2.5 px-3">Sesi / Tugas</th>
                 <th className="py-2.5 px-3">Tanggal</th>
-                <th className="py-2.5 px-3 text-right">Nominal Fee</th>
+                <th className="py-2.5 px-3 text-right">Total Fee</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] text-sm">
@@ -132,42 +159,79 @@ export const FreelanceSlipModal: React.FC<FreelanceSlipModalProps> = ({
                 </td>
                 <td className="py-3.5 px-3 text-xs text-[#475569]">{formatDateID(fee.date)}</td>
                 <td className="py-3.5 px-3 text-right font-extrabold text-[#1B365D] tabular-nums">
-                  {formatRupiah(fee.amount)}
+                  {formatRupiah(total)}
                 </td>
               </tr>
             </tbody>
           </table>
 
-          <div className="mt-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-            <div className="text-xs space-y-0.5">
-              <p className="font-bold text-[#334155]">
-                Status Pembayaran:{' '}
-                <span className={isPaid ? 'text-emerald-700' : 'text-rose-700'}>{fee.status}</span>
+          <div className="grid grid-cols-3 gap-3 text-center p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+            <div>
+              <p className="text-[10px] font-bold uppercase text-[#64748B]">Total Fee</p>
+              <p className="text-sm font-extrabold text-[#1E293B] tabular-nums">
+                {formatRupiah(total)}
               </p>
-              {fee.paidDate && (
-                <p className="text-[#64748B]">Tanggal Transfer: {formatDateID(fee.paidDate)}</p>
-              )}
-              {fee.notes && <p className="text-[#64748B]">Catatan: {fee.notes}</p>}
             </div>
-            <div className="text-left sm:text-right">
-              <p className="text-[11px] font-bold uppercase text-[#64748B]">Total Diterima Kru</p>
-              <p className="text-xl font-extrabold text-[#1B365D] tabular-nums">
-                {formatRupiah(fee.amount)}
+            <div>
+              <p className="text-[10px] font-bold uppercase text-[#64748B]">Sudah Ditransfer</p>
+              <p className="text-sm font-extrabold text-emerald-700 tabular-nums">
+                {formatRupiah(paid)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase text-[#64748B]">Sisa Fee</p>
+              <p className="text-sm font-extrabold text-[#B91C1C] tabular-nums">
+                {formatRupiah(remaining)}
               </p>
             </div>
           </div>
+
+          {fee.payments && fee.payments.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                Riwayat Pembayaran Fee (DP &amp; Pelunasan)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {fee.payments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex justify-between items-center text-xs bg-[#F8FAFC] px-3 py-2 rounded-lg border border-[#E2E8F0]"
+                  >
+                    <div>
+                      <span className="font-bold text-[#1E293B]">{p.label}</span>
+                      <span className="text-[#64748B] ml-1.5">
+                        ({formatDateID(p.date)} • {p.method})
+                      </span>
+                    </div>
+                    <span className="font-bold text-emerald-700 tabular-nums">
+                      {formatRupiah(p.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        {fee.receiptDataUrl && (
+        {receipts.length > 0 && (
           <div className="py-4 border-t border-[#E2E8F0] break-inside-avoid">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#1B365D] mb-2">
               Lampiran Bukti Pembayaran / Transfer
             </p>
-            <img
-              src={fee.receiptDataUrl}
-              alt="Bukti Transfer Fee Kru"
-              className="max-h-64 object-contain rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {receipts.map((r) => (
+                <div key={r.id} className="border border-[#E2E8F0] rounded-xl p-2.5 bg-[#F8FAFC]">
+                  <p className="text-xs font-bold text-[#1E293B]">
+                    {r.label} — {formatRupiah(r.amount)} ({formatDateID(r.date)})
+                  </p>
+                  <img
+                    src={r.url}
+                    alt={`Bukti ${r.label}`}
+                    className="mt-2 max-h-56 w-full object-contain rounded-lg bg-white border border-[#E2E8F0]"
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

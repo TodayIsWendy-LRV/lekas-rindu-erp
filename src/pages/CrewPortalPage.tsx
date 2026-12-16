@@ -23,9 +23,9 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
-import { ThemeToggle } from '../components/ThemeToggle';
 import type { CrewPortalSnapshot, FreelanceFee, Freelancer } from '../types';
 import {
+  calculateFeeTotals,
   formatDateID,
   formatRupiah,
   getStatusBadgeClass,
@@ -37,6 +37,7 @@ import { buildGoogleCalendarTemplateUrl, downloadBookingsICS } from '../utils/ca
 import { sha256Hex } from '../utils/cryptoHelper';
 import { getSavedGoogleClientId, requestGoogleEmailIdentity } from '../utils/googleSync';
 import { FreelanceSlipModal } from '../components/FreelanceSlipModal';
+import { ThemeToggle } from '../components/ThemeToggle';
 
 interface CrewPortalPageProps {
   freelancerId: string;
@@ -47,6 +48,14 @@ interface CrewAuthState {
   googleOk: boolean;
   pinOk: boolean;
   verifiedEmail?: string;
+}
+
+function getLatestReceipt(f: FreelanceFee): string | null {
+  if (f.payments && f.payments.length > 0) {
+    const withRec = [...f.payments].reverse().find((p) => Boolean(p.receiptDataUrl));
+    if (withRec?.receiptDataUrl) return withRec.receiptDataUrl;
+  }
+  return f.receiptDataUrl || null;
 }
 
 export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
@@ -73,7 +82,10 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   const [verifyingGoogle, setVerifyingGoogle] = useState(false);
 
   const [slipFee, setSlipFee] = useState<FreelanceFee | null>(null);
-  const [receiptModalFee, setReceiptModalFee] = useState<FreelanceFee | null>(null);
+  const [receiptModal, setReceiptModal] = useState<{
+    fee: FreelanceFee;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     fetchCrewPortalData(freelancerId, ws)
@@ -89,12 +101,13 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
     const schedules = snapshot?.schedules || [];
     const fees = snapshot?.fees || [];
     const upcomingCount = schedules.filter((s) => s.date >= todayISO).length;
-    const unpaidFee = fees
-      .filter((f) => f.status === 'Belum Dibayar')
-      .reduce((s, f) => s + f.amount, 0);
-    const paidFee = fees
-      .filter((f) => f.status === 'Sudah Transfer')
-      .reduce((s, f) => s + f.amount, 0);
+    let unpaidFee = 0;
+    let paidFee = 0;
+    fees.forEach((f) => {
+      const { paid, remaining } = calculateFeeTotals(f);
+      unpaidFee += remaining;
+      paidFee += paid;
+    });
     return { upcomingCount, unpaidFee, paidFee };
   }, [snapshot, todayISO]);
 
@@ -283,7 +296,11 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
       <div className={`py-8 px-4 ${slipFee ? 'print:hidden' : ''}`}>
-        <div className="max-w-4xl mx-auto space-y-6"><div className="flex justify-end"><ThemeToggle /></div>
+        <div className="max-w-4xl mx-auto space-y-6">
+          <div className="flex justify-end">
+            <ThemeToggle />
+          </div>
+
           <div className="rounded-2xl bg-[#1B365D] text-white p-6 sm:p-8 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
@@ -349,7 +366,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
             </div>
             <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-sm">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-[#64748B] uppercase">Fee Menunggu Transfer</p>
+                <p className="text-xs font-bold text-[#64748B] uppercase">Sisa Fee Belum Dibayar</p>
                 <Wallet className="w-4 h-4 text-[#B45309]" />
               </div>
               <p className="text-2xl font-extrabold text-[#B45309] mt-2 tabular-nums">
@@ -539,7 +556,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-bold uppercase text-[#64748B]">
                   <th className="py-3 px-4">Event &amp; Tanggal</th>
-                  <th className="py-3 px-4 text-right">Nominal Fee</th>
+                  <th className="py-3 px-4 text-right">Rincian Fee</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Tgl Transfer</th>
                   <th className="py-3 px-4 text-right">Slip &amp; Bukti</th>
@@ -553,54 +570,63 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  fees.map((f) => (
-                    <tr key={f.id}>
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-[#1E293B]">{f.eventLabel}</p>
-                        <p className="text-[#64748B]">
-                          {f.sessionType ? `${f.sessionType} • ` : ''}
-                          {formatDateID(f.date)}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4 text-right font-extrabold text-[#1B365D] tabular-nums">
-                        {formatRupiah(f.amount)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeClass(
-                            f.status
-                          )}`}
-                        >
-                          {f.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-[#64748B]">
-                        {f.paidDate ? formatDateID(f.paidDate) : '-'}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {f.receiptDataUrl && (
+                  fees.map((f) => {
+                    const { total, paid, remaining } = calculateFeeTotals(f);
+                    const receiptUrl = getLatestReceipt(f);
+                    return (
+                      <tr key={f.id}>
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-[#1E293B]">{f.eventLabel}</p>
+                          <p className="text-[#64748B]">
+                            {f.sessionType ? `${f.sessionType} • ` : ''}
+                            {formatDateID(f.date)}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums">
+                          <p className="font-extrabold text-[#1B365D]">{formatRupiah(total)}</p>
+                          {paid > 0 && remaining > 0 && (
+                            <p className="text-[11px] text-emerald-700 font-semibold">
+                              DP: {formatRupiah(paid)} • Sisa: {formatRupiah(remaining)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeClass(
+                              f.status
+                            )}`}
+                          >
+                            {f.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-[#64748B]">
+                          {f.paidDate ? formatDateID(f.paidDate) : '-'}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {receiptUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setReceiptModal({ fee: f, url: receiptUrl })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Bukti TF</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setReceiptModalFee(f)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100"
+                              onClick={() => setSlipFee(f)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B365D]/10 text-[#1B365D] font-bold hover:bg-[#1B365D]/20"
                             >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Bukti TF</span>
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Slip Fee</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setSlipFee(f)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B365D]/10 text-[#1B365D] font-bold hover:bg-[#1B365D]/20"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Slip Fee</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -623,31 +649,36 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
         onClose={() => setSlipFee(null)}
       />
 
-      {receiptModalFee && receiptModalFee.receiptDataUrl && (
+      {receiptModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-lg overflow-hidden">
             <div className="px-5 py-4 bg-[#1B365D] text-white flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-sm">Bukti Transfer Fee — {receiptModalFee.eventLabel}</h3>
+                <h3 className="font-bold text-sm">
+                  Bukti Transfer Fee — {receiptModal.fee.eventLabel}
+                </h3>
                 <p className="text-xs text-slate-200">
-                  {formatRupiah(receiptModalFee.amount)} •{' '}
-                  {receiptModalFee.paidDate ? formatDateID(receiptModalFee.paidDate) : ''}
+                  {formatRupiah(receiptModal.fee.amount)} •{' '}
+                  {receiptModal.fee.paidDate ? formatDateID(receiptModal.fee.paidDate) : ''}
                 </p>
               </div>
-              <button onClick={() => setReceiptModalFee(null)} className="p-1 rounded-lg hover:bg-white/10">
+              <button
+                onClick={() => setReceiptModal(null)}
+                className="p-1 rounded-lg hover:bg-white/10"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 bg-[#F8FAFC] flex justify-center">
               <img
-                src={receiptModalFee.receiptDataUrl}
+                src={receiptModal.url}
                 alt="Bukti Transfer Fee"
                 className="max-h-[65vh] object-contain rounded-xl border border-[#E2E8F0] bg-white"
               />
             </div>
             <div className="px-5 py-3.5 border-t border-[#E2E8F0] flex justify-end gap-2 bg-white">
               <a
-                href={receiptModalFee.receiptDataUrl}
+                href={receiptModal.url}
                 download={`Bukti-Fee-${freelancer.name}.jpg`}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B365D] text-white text-xs font-bold"
               >
@@ -655,7 +686,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
                 <span>Download</span>
               </a>
               <button
-                onClick={() => setReceiptModalFee(null)}
+                onClick={() => setReceiptModal(null)}
                 className="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold"
               >
                 Tutup
