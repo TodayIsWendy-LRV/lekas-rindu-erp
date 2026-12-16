@@ -78,7 +78,7 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-[210mm] mx-auto my-8 bg-white shadow-2xl rounded-xl p-10 md:p-12 text-[#1E293B] relative print:my-0 print:shadow-none print:rounded-none print:p-0 print:max-w-none">
+      <div className="print-paper-sheet max-w-[210mm] mx-auto my-8 bg-white shadow-2xl rounded-xl p-10 md:p-12 text-[#1E293B] relative print:my-0 print:shadow-none print:rounded-none print:p-0 print:max-w-none">
         <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-6 border-b-2 border-[#1B365D]">
           <div className="flex items-start gap-3.5">
             {!logoError ? (

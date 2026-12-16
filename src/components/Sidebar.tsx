@@ -17,6 +17,7 @@ import {
   Lock,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from './ThemeToggle';
 import type { MenuTab } from '../types';
 import type { GoogleUser, SyncStatus } from '../utils/googleSync';
 import type { TeamSyncStatus } from '../utils/supabaseSync';
@@ -106,13 +107,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-[11px] font-medium text-[#64748B]">Studio Management</p>
           </div>
         </div>
-        <button
-          onClick={onCloseMobile}
-          className="lg:hidden p-1.5 rounded-lg text-[#64748B] hover:bg-slate-100"
-          aria-label="Tutup menu"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <ThemeToggle compact />
+          <button
+            onClick={onCloseMobile}
+            className="lg:hidden p-1.5 rounded-lg text-[#64748B] hover:bg-slate-100"
+            aria-label="Tutup menu"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">

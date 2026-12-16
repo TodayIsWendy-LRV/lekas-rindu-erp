@@ -7,11 +7,178 @@
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     background-color: #F8FAFC;
     color: #1E293B;
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media screen {
+  html.dark body {
+    background-color: #0B1120 !important;
+    color: #F1F5F9 !important;
+  }
+
+  html.dark .min-h-screen.bg-\[\#F8FAFC\]:not(.print-paper-sheet) {
+    background-color: #0B1120 !important;
+    color: #F1F5F9 !important;
+  }
+
+  html.dark .bg-\[\#F8FAFC\]:not(.min-h-screen):not(.print-paper-sheet):not(.print-paper-sheet *) {
+    background-color: #131E31 !important;
+  }
+
+  html.dark .bg-white:not(.print-paper-sheet):not(.print-paper-sheet *) {
+    background-color: #18253A !important;
+  }
+
+  html.dark .bg-slate-50:not(.print-paper-sheet *),
+  html.dark .bg-slate-50\/50:not(.print-paper-sheet *),
+  html.dark .bg-slate-100:not(.print-paper-sheet *) {
+    background-color: #1E2D45 !important;
+  }
+
+  html.dark .hover\:bg-slate-50:hover:not(.print-paper-sheet *),
+  html.dark .hover\:bg-slate-100:hover:not(.print-paper-sheet *),
+  html.dark .hover\:bg-slate-200:hover:not(.print-paper-sheet *),
+  html.dark .hover\:bg-\[\#F8FAFC\]:hover:not(.print-paper-sheet *) {
+    background-color: #22334E !important;
+  }
+
+  html.dark .border-\[\#E2E8F0\]:not(.print-paper-sheet):not(.print-paper-sheet *),
+  html.dark .border-\[\#CBD5E1\]:not(.print-paper-sheet):not(.print-paper-sheet *) {
+    border-color: #2A3B56 !important;
+  }
+
+  html.dark .divide-\[\#E2E8F0\] > :not([hidden]) ~ :not([hidden]) {
+    border-color: #2A3B56 !important;
+  }
+
+  html.dark .text-\[\#1E293B\]:not(.print-paper-sheet *),
+  html.dark .text-slate-800:not(.print-paper-sheet *) {
+    color: #F1F5F9 !important;
+  }
+
+  html.dark .text-\[\#334155\]:not(.print-paper-sheet *),
+  html.dark .text-slate-700:not(.print-paper-sheet *) {
+    color: #CBD5E1 !important;
+  }
+
+  html.dark .text-\[\#475569\]:not(.print-paper-sheet *),
+  html.dark .text-\[\#64748B\]:not(.print-paper-sheet *),
+  html.dark .text-slate-500:not(.print-paper-sheet *) {
+    color: #94A3B8 !important;
+  }
+
+  html.dark .text-\[\#1B365D\]:not(.print-paper-sheet *) {
+    color: #93C5FD !important;
+  }
+
+  html.dark .bg-\[\#1B365D\]\/5:not(.print-paper-sheet *),
+  html.dark .bg-\[\#1B365D\]\/10:not(.print-paper-sheet *) {
+    background-color: rgba(59, 130, 246, 0.14) !important;
+  }
+
+  html.dark .border-\[\#1B365D\]\/20:not(.print-paper-sheet *),
+  html.dark .border-\[\#1B365D\]\/30:not(.print-paper-sheet *) {
+    border-color: rgba(96, 165, 250, 0.35) !important;
+  }
+
+  html.dark .border-\[\#1B365D\]:not(.print-paper-sheet *) {
+    border-color: #60A5FA !important;
+  }
+
+  /* Status & Pastel Badges */
+  html.dark .bg-\[\#F1F5F9\]:not(.print-paper-sheet *) {
+    background-color: #243248 !important;
+    color: #CBD5E1 !important;
+  }
+  html.dark .bg-\[\#FEF3C7\]:not(.print-paper-sheet *),
+  html.dark .bg-amber-50:not(.print-paper-sheet *),
+  html.dark .bg-amber-50\/80:not(.print-paper-sheet *) {
+    background-color: rgba(245, 158, 11, 0.15) !important;
+    border-color: rgba(245, 158, 11, 0.35) !important;
+  }
+  html.dark .bg-\[\#D1FAE5\]:not(.print-paper-sheet *),
+  html.dark .bg-emerald-50:not(.print-paper-sheet *),
+  html.dark .bg-emerald-50\/80:not(.print-paper-sheet *) {
+    background-color: rgba(16, 185, 129, 0.15) !important;
+    border-color: rgba(16, 185, 129, 0.35) !important;
+  }
+  html.dark .bg-\[\#FEE2E2\]:not(.print-paper-sheet *),
+  html.dark .bg-rose-50:not(.print-paper-sheet *),
+  html.dark .bg-rose-50\/70:not(.print-paper-sheet *) {
+    background-color: rgba(244, 63, 94, 0.15) !important;
+    border-color: rgba(244, 63, 94, 0.35) !important;
+  }
+
+  html.dark .text-emerald-700:not(.print-paper-sheet *),
+  html.dark .text-emerald-800:not(.print-paper-sheet *),
+  html.dark .text-emerald-900:not(.print-paper-sheet *),
+  html.dark .text-emerald-950:not(.print-paper-sheet *),
+  html.dark .text-\[\#047857\]:not(.print-paper-sheet *) {
+    color: #6EE7B7 !important;
+  }
+  html.dark .text-amber-700:not(.print-paper-sheet *),
+  html.dark .text-amber-800:not(.print-paper-sheet *),
+  html.dark .text-amber-900:not(.print-paper-sheet *),
+  html.dark .text-\[\#B45309\]:not(.print-paper-sheet *) {
+    color: #FCD34D !important;
+  }
+  html.dark .text-rose-600:not(.print-paper-sheet *),
+  html.dark .text-rose-700:not(.print-paper-sheet *),
+  html.dark .text-rose-800:not(.print-paper-sheet *),
+  html.dark .text-rose-900:not(.print-paper-sheet *),
+  html.dark .text-\[\#B91C1C\]:not(.print-paper-sheet *) {
+    color: #FDA4AF !important;
+  }
+
+  /* Inputs & Selects */
+  html.dark input:not([type='checkbox']):not([type='radio']),
+  html.dark select,
+  html.dark textarea {
+    background-color: #0F172A !important;
+    color: #F1F5F9 !important;
+    border-color: #334155 !important;
+    color-scheme: dark;
+  }
+  html.dark input::placeholder,
+  html.dark textarea::placeholder {
+    color: #64748B !important;
+  }
+
+  /* Keep Logo Background Crisp White */
+  html.dark img[src='/logo.png'] {
+    background-color: #ffffff !important;
+  }
+
+  /* Keep A4 Preview Sheet White Paper */
+  html.dark .print-paper-sheet {
+    background-color: #ffffff !important;
+    color: #1E293B !important;
+  }
+
+  /* Recharts Dark Styling */
+  html.dark .recharts-bar-rectangle path {
+    fill: #60A5FA;
+  }
+  html.dark .recharts-cartesian-grid line {
+    stroke: #2A3B56;
+  }
+  html.dark .recharts-cartesian-axis-tick-value {
+    fill: #94A3B8;
+  }
+  html.dark .recharts-default-tooltip {
+    background-color: #0F172A !important;
+    border-color: #334155 !important;
+    color: #F1F5F9 !important;
+  }
+  html.dark .recharts-tooltip-label,
+  html.dark .recharts-tooltip-item {
+    color: #E2E8F0 !important;
+  }
 }
 
 @media print {

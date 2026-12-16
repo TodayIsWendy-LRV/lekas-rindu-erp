@@ -48,6 +48,7 @@ import {
 } from './utils/supabaseSync';
 import type { SupabaseConfig, TeamSyncStatus } from './utils/supabaseSync';
 import { Sidebar } from './components/Sidebar';
+import { ThemeToggle } from './components/ThemeToggle';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { DocumentPrintModal } from './components/DocumentPrintModal';
 import { FreelanceSlipModal } from './components/FreelanceSlipModal';
@@ -980,6 +981,7 @@ function AdminWorkspace() {
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <ThemeToggle compact />
             <button
               onClick={() => setTeamModalOpen(true)}
               className={`p-2 rounded-lg border border-[#E2E8F0] ${

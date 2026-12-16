@@ -23,6 +23,7 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from '../components/ThemeToggle';
 import type { CrewPortalSnapshot, FreelanceFee, Freelancer } from '../types';
 import {
   formatDateID,
@@ -282,7 +283,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
       <div className={`py-8 px-4 ${slipFee ? 'print:hidden' : ''}`}>
-        <div className="max-w-4xl mx-auto space-y-6">
+        <div className="max-w-4xl mx-auto space-y-6"><div className="flex justify-end"><ThemeToggle /></div>
           <div className="rounded-2xl bg-[#1B365D] text-white p-6 sm:p-8 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
