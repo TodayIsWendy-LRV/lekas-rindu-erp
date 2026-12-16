@@ -143,6 +143,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     name: '',
     role: 'Second Photographer',
     whatsapp: '',
+    email: '',
     accountInfo: '',
     standardRate: 1000000,
   });
@@ -202,6 +203,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         name: f.name,
         role: f.role,
         whatsapp: f.whatsapp,
+        email: f.email || '',
         accountInfo: f.accountInfo,
         standardRate: f.standardRate,
       });
@@ -659,7 +661,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                       </div>
                     </div>
                     <p className="text-xs text-[#475569] mt-2">{fr.accountInfo}</p>
-                    <p className="text-xs text-[#64748B]">WA: {fr.whatsapp}</p>
+                    <p className="text-xs text-[#64748B]">WA: {fr.whatsapp}</p>{fr.email && <p className="text-xs text-[#1B365D]">Email: {fr.email}</p>}
                   </div>
                   <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
                     <p className="text-xs font-extrabold text-[#1B365D] tabular-nums">
@@ -815,6 +817,13 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 placeholder="No. WhatsApp"
                 value={crewForm.whatsapp}
                 onChange={(e) => setCrewForm({ ...crewForm, whatsapp: e.target.value })}
+                className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
+              />
+              <input
+                type="email"
+                placeholder="Email Google Kru (opsional — untuk undangan Google Calendar)"
+                value={crewForm.email || ''}
+                onChange={(e) => setCrewForm({ ...crewForm, email: e.target.value })}
                 className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
               />
               <input

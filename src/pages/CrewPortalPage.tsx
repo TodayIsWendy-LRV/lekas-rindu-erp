@@ -15,6 +15,7 @@ import {
   FileText,
   Eye,
   Download,
+  CalendarPlus,
   X,
 } from 'lucide-react';
 import type { Booking, FreelanceFee, Freelancer, GearItem, StudioSettings } from '../types';
@@ -27,6 +28,7 @@ import {
   normalizePhoneWA,
 } from '../utils/formatters';
 import { fetchCrewPortalData } from '../utils/supabaseSync';
+import { buildGoogleCalendarTemplateUrl, downloadBookingsICS } from '../utils/calendarExport';
 import { FreelanceSlipModal } from '../components/FreelanceSlipModal';
 
 interface CrewPortalPageProps {
@@ -182,10 +184,28 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
           </div>
 
           <div className="space-y-4">
-            <h2 className="text-base font-extrabold text-[#1B365D] flex items-center gap-2">
-              <CalendarDays className="w-4 h-4" />
-              <span>Jadwal Penugasan Liputan ({schedules.length})</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-[#1B365D] flex items-center gap-2">
+                <CalendarDays className="w-4 h-4" />
+                <span>Jadwal Penugasan Liputan ({schedules.length})</span>
+              </h2>
+              {schedules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadBookingsICS(
+                      schedules,
+                      studio.name,
+                      `jadwal-${freelancer.name.toLowerCase().replace(/\s+/g, '-')}.ics`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#1B365D] text-[#1B365D] text-xs font-bold hover:bg-[#1B365D]/5"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  <span>Simpan Semua ke Kalender HP (.ics)</span>
+                </button>
+              )}
+            </div>
 
             {schedules.length === 0 ? (
               <div className="bg-white rounded-xl border border-[#E2E8F0] p-8 text-center text-xs text-[#64748B]">
@@ -195,6 +215,11 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
               schedules.map((b) => {
                 const assignedGears = gears.filter((g) => g.assignedBookingId === b.id);
                 const isPast = b.date < todayISO;
+                const gcalUrl = buildGoogleCalendarTemplateUrl(
+                  b,
+                  studio.name,
+                  `Tugas Anda: ${freelancer.role}`
+                );
                 return (
                   <div
                     key={b.id}
@@ -202,7 +227,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
                       isPast ? 'opacity-80' : ''
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="px-2.5 py-0.5 rounded-full bg-[#1B365D] text-white text-[11px] font-bold">
@@ -230,17 +255,28 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
                         </p>
                       </div>
 
-                      {b.moodboardLink && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <a
-                          href={b.moodboardLink}
+                          href={gcalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1B365D] text-[#1B365D] text-xs font-bold hover:bg-[#1B365D]/5 shrink-0"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1B365D] text-white text-xs font-bold hover:bg-[#132744]"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Buka Moodboard</span>
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          <span>+ Google Calendar</span>
                         </a>
-                      )}
+                        {b.moodboardLink && (
+                          <a
+                            href={b.moodboardLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#1B365D] text-[#1B365D] text-xs font-bold hover:bg-[#1B365D]/5"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Moodboard</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
 
                     {b.notes && (

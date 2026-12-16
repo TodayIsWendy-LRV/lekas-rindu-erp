@@ -1,4 +1,5 @@
-import type { AppData } from '../types';
+import type { AppData, Booking, Freelancer, StudioSettings } from '../types';
+import { buildBookingCalendarDescription } from './calendarExport';
 
 export interface GoogleUser {
   name: string;
@@ -47,7 +48,7 @@ const SYNC_FILE_NAME = 'lekas-rindu-erp-sync.json';
 const TOKEN_STORAGE_KEY = 'lekas_rindu_google_token';
 const TOKEN_EXP_KEY = 'lekas_rindu_google_token_exp';
 const SCOPES =
-  'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
+  'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
 
 async function extractGoogleError(res: Response, fallback: string): Promise<string> {
   try {
@@ -217,5 +218,88 @@ export async function uploadSyncDataToDrive(
     );
   }
   const created = await res.json();
+  return created.id;
+}
+
+export async function syncBookingToGoogleCalendar(
+  accessToken: string,
+  booking: Booking,
+  studio: StudioSettings,
+  freelancers: Freelancer[]
+): Promise<string> {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
+  const assignedCrew = (booking.crewIds || [])
+    .map((id) => freelancers.find((f) => f.id === id))
+    .filter((f): f is Freelancer => Boolean(f));
+
+  const crewNamesText =
+    assignedCrew.length > 0
+      ? `Tim Kru: ${assignedCrew.map((c) => `${c.name} (${c.role})`).join(', ')}`
+      : '';
+
+  const attendees = assignedCrew
+    .filter((c) => c.email && c.email.includes('@'))
+    .map((c) => ({ email: c.email!.trim(), displayName: c.name }));
+
+  const eventBody: Record<string, unknown> = {
+    summary: `[${studio.name || 'LEKAS RINDU'}] ${booking.category} — ${booking.clientName}`,
+    location: booking.location || '',
+    description: buildBookingCalendarDescription(booking, crewNamesText),
+    start: {
+      dateTime: `${booking.date}T${booking.startTime || '08:00'}:00`,
+      timeZone,
+    },
+    end: {
+      dateTime: `${booking.date}T${booking.endTime || '17:00'}:00`,
+      timeZone,
+    },
+  };
+
+  if (attendees.length > 0) {
+    eventBody.attendees = attendees;
+  }
+
+  const sendUpdates = attendees.length > 0 ? '?sendUpdates=all' : '';
+
+  if (booking.googleCalendarEventId) {
+    const patchRes = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(
+        booking.googleCalendarEventId
+      )}${sendUpdates}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(eventBody),
+      }
+    );
+    if (patchRes.status === 401) throw new Error('TOKEN_EXPIRED');
+    if (patchRes.ok) {
+      const updated = await patchRes.json();
+      return updated.id || booking.googleCalendarEventId;
+    }
+    if (patchRes.status !== 404) {
+      throw new Error(await extractGoogleError(patchRes, 'Gagal update acara Google Calendar'));
+    }
+  }
+
+  const postRes = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events${sendUpdates}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(eventBody),
+    }
+  );
+  if (postRes.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (!postRes.ok) {
+    throw new Error(await extractGoogleError(postRes, 'Gagal mengirim ke Google Calendar'));
+  }
+  const created = await postRes.json();
   return created.id;
 }

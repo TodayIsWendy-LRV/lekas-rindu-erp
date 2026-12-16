@@ -139,6 +139,7 @@ export interface Booking {
   familyShotList?: FamilyShotItem[];
   clientSignatureDataUrl?: string;
   signedAt?: string;
+  googleCalendarEventId?: string;
   createdAt: string;
 }
 
@@ -188,6 +189,7 @@ export interface Freelancer {
   name: string;
   role: 'Second Photographer' | 'Videographer' | 'Editor' | 'Asisten Lighting' | 'Drone Pilot';
   whatsapp: string;
+  email?: string;
   accountInfo: string;
   standardRate: number;
 }

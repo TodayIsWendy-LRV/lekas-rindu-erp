@@ -26,14 +26,15 @@ import {
   getTodayISO,
 } from './utils/formatters';
 import {
+  clearGoogleToken,
   downloadSyncDataFromDrive,
   fetchGoogleUserInfo,
   findSyncFileInDrive,
-  clearGoogleToken,
   getSavedGoogleClientId,
   getSavedGoogleToken,
   requestGoogleAccessToken,
   saveGoogleClientId,
+  syncBookingToGoogleCalendar,
   uploadSyncDataToDrive,
 } from './utils/googleSync';
 import type { GoogleUser, SyncStatus } from './utils/googleSync';
@@ -147,6 +148,7 @@ function AdminWorkspace() {
   const [settingsModalMode, setSettingsModalMode] = useState<'settings' | 'backup' | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [calendarSyncing, setCalendarSyncing] = useState(false);
 
   const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<BeforeInstallPromptEvent | null>(
     null
@@ -374,7 +376,11 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = await requestGoogleAccessToken(googleClientId, googleUser?.email ? '' : 'select_account', googleUser?.email);
+      const token = await requestGoogleAccessToken(
+        googleClientId,
+        googleUser?.email ? '' : 'select_account',
+        googleUser?.email
+      );
       const user = await fetchGoogleUserInfo(token);
       setAccessToken(token);
       setGoogleUser(user);
@@ -422,7 +428,9 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = accessToken || (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
+      const token =
+        accessToken ||
+        (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
       setAccessToken(token);
       const file = await findSyncFileInDrive(token);
       if (!file) {
@@ -451,7 +459,9 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = accessToken || (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
+      const token =
+        accessToken ||
+        (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
       setAccessToken(token);
       const file = driveFileId ? { id: driveFileId } : await findSyncFileInDrive(token);
       const id = await uploadSyncDataToDrive(
@@ -475,14 +485,133 @@ function AdminWorkspace() {
     if (accessToken && window.google?.accounts?.oauth2) {
       window.google.accounts.oauth2.revoke(accessToken);
     }
+    clearGoogleToken();
     setAccessToken(null);
     setGoogleUser(null);
     setDriveFileId(null);
     setSyncStatus('disconnected');
     setSyncError(null);
-    clearGoogleToken();
     localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.removeItem('lekas_rindu_last_sync_at');
+  };
+
+  const ensureGoogleTokenForCalendar = async (forceConsent = false): Promise<string> => {
+    if (!googleClientId) {
+      throw new Error('Google Client ID belum terpasang. Buka Sinkron Google Drive terlebih dahulu.');
+    }
+    if (!forceConsent) {
+      const saved = accessToken || getSavedGoogleToken();
+      if (saved) return saved;
+    }
+    const token = await requestGoogleAccessToken(
+      googleClientId,
+      forceConsent ? 'consent' : googleUser?.email ? '' : 'select_account',
+      googleUser?.email
+    );
+    setAccessToken(token);
+    if (!googleUser) {
+      const user = await fetchGoogleUserInfo(token);
+      setGoogleUser(user);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    }
+    setSyncStatus('synced');
+    return token;
+  };
+
+  const handleSyncBookingCalendar = async (booking: Booking) => {
+    try {
+      setCalendarSyncing(true);
+      let token = await ensureGoogleTokenForCalendar(false);
+      let eventId: string;
+      try {
+        eventId = await syncBookingToGoogleCalendar(
+          token,
+          booking,
+          data.studioSettings,
+          data.freelancers
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (
+          msg.includes('TOKEN_EXPIRED') ||
+          msg.includes('insufficient') ||
+          msg.includes('scope')
+        ) {
+          token = await ensureGoogleTokenForCalendar(true);
+          eventId = await syncBookingToGoogleCalendar(
+            token,
+            booking,
+            data.studioSettings,
+            data.freelancers
+          );
+        } else {
+          throw err;
+        }
+      }
+      setData((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) =>
+          b.id === booking.id ? { ...b, googleCalendarEventId: eventId } : b
+        ),
+      }));
+      alert(`Jadwal "${booking.clientName}" berhasil disinkronkan ke Google Calendar!`);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Gagal sinkronisasi ke Google Calendar.');
+    } finally {
+      setCalendarSyncing(false);
+    }
+  };
+
+  const handleSyncAllCalendar = async () => {
+    if (data.bookings.length === 0) {
+      alert('Belum ada jadwal booking untuk disinkronkan.');
+      return;
+    }
+    try {
+      setCalendarSyncing(true);
+      let token = await ensureGoogleTokenForCalendar(false);
+      const updatedMap: Record<string, string> = {};
+      for (const b of data.bookings) {
+        try {
+          updatedMap[b.id] = await syncBookingToGoogleCalendar(
+            token,
+            b,
+            data.studioSettings,
+            data.freelancers
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (
+            msg.includes('TOKEN_EXPIRED') ||
+            msg.includes('insufficient') ||
+            msg.includes('scope')
+          ) {
+            token = await ensureGoogleTokenForCalendar(true);
+            updatedMap[b.id] = await syncBookingToGoogleCalendar(
+              token,
+              b,
+              data.studioSettings,
+              data.freelancers
+            );
+          } else {
+            throw err;
+          }
+        }
+      }
+      setData((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) =>
+          updatedMap[b.id] ? { ...b, googleCalendarEventId: updatedMap[b.id] } : b
+        ),
+      }));
+      alert(
+        `Berhasil menyinkronkan ${Object.keys(updatedMap).length} jadwal ke Google Calendar!`
+      );
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Gagal sinkronisasi ke Google Calendar.');
+    } finally {
+      setCalendarSyncing(false);
+    }
   };
 
   const handleQuickAction = (
@@ -901,6 +1030,9 @@ function AdminWorkspace() {
                 onSaveBooking={handleSaveBooking}
                 onDeleteBooking={handleDeleteBooking}
                 onToggleBlockedDate={handleToggleBlockedDate}
+                onSyncBookingCalendar={handleSyncBookingCalendar}
+                onSyncAllCalendar={handleSyncAllCalendar}
+                calendarSyncing={calendarSyncing}
                 onOpenWA={setWaPayload}
                 triggerNewModal={triggerBookingModal}
                 onConsumeTrigger={() => setTriggerBookingModal(false)}
