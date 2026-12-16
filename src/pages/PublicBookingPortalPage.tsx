@@ -47,6 +47,8 @@ import { SignaturePad } from '../components/SignaturePad';
 
 const CATEGORIES: EventCategory[] = [
   'Wedding',
+  'Akad',
+  'Resepsi',
   'Prewedding',
   'Engagement',
   'Wisuda',

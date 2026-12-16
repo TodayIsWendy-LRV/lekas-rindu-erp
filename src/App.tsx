@@ -47,6 +47,7 @@ import type { SupabaseConfig, TeamSyncStatus } from './utils/supabaseSync';
 import { Sidebar } from './components/Sidebar';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { DocumentPrintModal } from './components/DocumentPrintModal';
+import { FreelanceSlipModal } from './components/FreelanceSlipModal';
 import { StudioSettingsModal } from './components/StudioSettingsModal';
 import { GoogleSyncModal } from './components/GoogleSyncModal';
 import { TeamSyncModal } from './components/TeamSyncModal';
@@ -140,6 +141,7 @@ function AdminWorkspace() {
 
   const [waPayload, setWaPayload] = useState<WhatsAppPayload | null>(null);
   const [printDoc, setPrintDoc] = useState<BillingDoc | null>(null);
+  const [printFee, setPrintFee] = useState<FreelanceFee | null>(null);
   const [settingsModalMode, setSettingsModalMode] = useState<'settings' | 'backup' | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
@@ -535,6 +537,18 @@ function AdminWorkspace() {
     }));
   };
 
+  const handleAttachCrewToBooking = (bookingId: string, freelancerId: string) => {
+    setData((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) => {
+        if (b.id !== bookingId) return b;
+        const current = b.crewIds || [];
+        if (current.includes(freelancerId)) return b;
+        return { ...b, crewIds: [...current, freelancerId] };
+      }),
+    }));
+  };
+
   const handleToggleBlockedDate = (date: string, reason = 'Full Booked / Libur Tim') => {
     setData((prev) => {
       const current = prev.blockedDates || [];
@@ -779,6 +793,10 @@ function AdminWorkspace() {
     setAdminUnlocked(false);
   };
 
+  const slipFreelancer = printFee
+    ? data.freelancers.find((f) => f.id === printFee.freelancerId) || null
+    : null;
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
       <AdminLockGate
@@ -788,7 +806,7 @@ function AdminWorkspace() {
         onUnlock={handleUnlockAdmin}
       />
 
-      <div className={printDoc ? 'print:hidden' : ''}>
+      <div className={printDoc || printFee ? 'print:hidden' : ''}>
         <Sidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -914,6 +932,8 @@ function AdminWorkspace() {
                 onDeleteFee={handleDeleteFee}
                 onSaveExpense={handleSaveExpense}
                 onDeleteExpense={handleDeleteExpense}
+                onPreviewSlip={setPrintFee}
+                onAttachCrewToBooking={handleAttachCrewToBooking}
                 quickTrigger={triggerExpenseModal}
                 onConsumeTrigger={() => setTriggerExpenseModal(null)}
               />
@@ -982,6 +1002,13 @@ function AdminWorkspace() {
         doc={printDoc}
         studio={data.studioSettings}
         onClose={() => setPrintDoc(null)}
+      />
+
+      <FreelanceSlipModal
+        fee={printFee}
+        freelancer={slipFreelancer}
+        studio={data.studioSettings}
+        onClose={() => setPrintFee(null)}
       />
 
       <StudioSettingsModal

@@ -11,11 +11,14 @@ export type MenuTab =
 
 export type EventCategory =
   | 'Wedding'
+  | 'Akad'
+  | 'Resepsi'
   | 'Prewedding'
   | 'Engagement'
   | 'Wisuda'
   | 'Commercial'
-  | 'Family';
+  | 'Family'
+  | (string & {});
 
 export type LeadSource =
   | 'Instagram Ads'
@@ -196,11 +199,15 @@ export interface FreelanceFee {
   role: string;
   bookingId: string;
   eventLabel: string;
+  sessionType?: string;
   date: string;
   amount: number;
   status: 'Belum Dibayar' | 'Sudah Transfer';
   paidDate?: string;
   notes?: string;
+  receiptDataUrl?: string;
+  receiptFileName?: string;
+  slipNumber?: string;
 }
 
 export type ExpenseCategory =

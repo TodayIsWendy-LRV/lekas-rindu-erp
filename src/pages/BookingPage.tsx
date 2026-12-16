@@ -61,6 +61,8 @@ interface BookingPageProps {
 
 const CATEGORIES: EventCategory[] = [
   'Wedding',
+  'Akad',
+  'Resepsi',
   'Prewedding',
   'Engagement',
   'Wisuda',
@@ -805,8 +807,14 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     Kategori Acara
                   </label>
                   <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value as EventCategory })}
+                    value={CATEGORIES.includes(form.category) ? form.category : '__manual__'}
+                    onChange={(e) => {
+                      if (e.target.value === '__manual__') {
+                        setForm({ ...form, category: '' });
+                      } else {
+                        setForm({ ...form, category: e.target.value as EventCategory });
+                      }
+                    }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
                   >
                     {CATEGORIES.map((c) => (
@@ -814,7 +822,17 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                         {c}
                       </option>
                     ))}
+                    <option value="__manual__">Isi Manual...</option>
                   </select>
+                  {!CATEGORIES.includes(form.category) && (
+                    <input
+                      required
+                      placeholder="Ketik kategori acara manual (mis: Siraman)"
+                      value={form.category}
+                      onChange={(e) => setForm({ ...form, category: e.target.value })}
+                      className="w-full mt-1.5 rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs"
+                    />
+                  )}
                 </div>
 
                 <div>
