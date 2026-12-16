@@ -29,7 +29,9 @@ import {
   downloadSyncDataFromDrive,
   fetchGoogleUserInfo,
   findSyncFileInDrive,
+  clearGoogleToken,
   getSavedGoogleClientId,
+  getSavedGoogleToken,
   requestGoogleAccessToken,
   saveGoogleClientId,
   uploadSyncDataToDrive,
@@ -172,11 +174,12 @@ function AdminWorkspace() {
       !String(import.meta.env.VITE_GOOGLE_CLIENT_ID).includes('ISI_DENGAN')
   );
   const [googleUser, setGoogleUser] = useState<GoogleUser | null>(loadSavedGoogleUser);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(getSavedGoogleToken);
   const [driveFileId, setDriveFileId] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
-    loadSavedGoogleUser() ? 'expired' : 'disconnected'
-  );
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
+    if (!loadSavedGoogleUser()) return 'disconnected';
+    return getSavedGoogleToken() ? 'synced' : 'expired';
+  });
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
     localStorage.getItem('lekas_rindu_last_sync_at')
   );
@@ -350,6 +353,7 @@ function AdminWorkspace() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi';
         if (msg === 'TOKEN_EXPIRED') {
+          clearGoogleToken();
           setAccessToken(null);
           setSyncStatus('expired');
         } else {
@@ -370,7 +374,7 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = await requestGoogleAccessToken(googleClientId, 'select_account');
+      const token = await requestGoogleAccessToken(googleClientId, googleUser?.email ? '' : 'select_account', googleUser?.email);
       const user = await fetchGoogleUserInfo(token);
       setAccessToken(token);
       setGoogleUser(user);
@@ -418,7 +422,7 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = accessToken || (await requestGoogleAccessToken(googleClientId, ''));
+      const token = accessToken || (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
       setAccessToken(token);
       const file = await findSyncFileInDrive(token);
       if (!file) {
@@ -447,7 +451,7 @@ function AdminWorkspace() {
     try {
       setSyncStatus('syncing');
       setSyncError(null);
-      const token = accessToken || (await requestGoogleAccessToken(googleClientId, ''));
+      const token = accessToken || (await requestGoogleAccessToken(googleClientId, '', googleUser?.email));
       setAccessToken(token);
       const file = driveFileId ? { id: driveFileId } : await findSyncFileInDrive(token);
       const id = await uploadSyncDataToDrive(
@@ -476,6 +480,7 @@ function AdminWorkspace() {
     setDriveFileId(null);
     setSyncStatus('disconnected');
     setSyncError(null);
+    clearGoogleToken();
     localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.removeItem('lekas_rindu_last_sync_at');
   };

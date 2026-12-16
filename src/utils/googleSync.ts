@@ -16,6 +16,7 @@ export interface CloudSyncPayload {
 
 interface TokenClientResponse {
   access_token?: string;
+  expires_in?: number;
   error?: string;
   error_description?: string;
 }
@@ -29,10 +30,11 @@ declare global {
             client_id: string;
             scope: string;
             prompt?: string;
+            hint?: string;
             callback: (resp: TokenClientResponse) => void;
             error_callback?: (err: { type?: string; message?: string }) => void;
           }) => {
-            requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+            requestAccessToken: (overrideConfig?: { prompt?: string; hint?: string }) => void;
           };
           revoke: (token: string, done?: () => void) => void;
         };
@@ -42,6 +44,8 @@ declare global {
 }
 
 const SYNC_FILE_NAME = 'lekas-rindu-erp-sync.json';
+const TOKEN_STORAGE_KEY = 'lekas_rindu_google_token';
+const TOKEN_EXP_KEY = 'lekas_rindu_google_token_exp';
 const SCOPES =
   'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
 
@@ -66,9 +70,28 @@ export function saveGoogleClientId(clientId: string) {
   localStorage.setItem('lekas_rindu_google_client_id', clientId.trim());
 }
 
+export function saveGoogleToken(token: string, expiresInSeconds = 3500) {
+  const safeMs = Math.max(60, expiresInSeconds - 120) * 1000;
+  localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  localStorage.setItem(TOKEN_EXP_KEY, String(Date.now() + safeMs));
+}
+
+export function getSavedGoogleToken(): string | null {
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const exp = Number(localStorage.getItem(TOKEN_EXP_KEY) || '0');
+  if (!token || !exp || Date.now() >= exp) return null;
+  return token;
+}
+
+export function clearGoogleToken() {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  localStorage.removeItem(TOKEN_EXP_KEY);
+}
+
 export function requestGoogleAccessToken(
   clientId: string,
-  promptMode: '' | 'consent' | 'select_account' = 'select_account'
+  promptMode: '' | 'consent' | 'select_account' = 'select_account',
+  loginHint?: string
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2) {
@@ -83,10 +106,12 @@ export function requestGoogleAccessToken(
       client_id: clientId,
       scope: SCOPES,
       prompt: promptMode,
+      hint: loginHint,
       callback: (resp) => {
         if (resp.error || !resp.access_token) {
           reject(new Error(resp.error_description || resp.error || 'Login Google dibatalkan.'));
         } else {
+          saveGoogleToken(resp.access_token, Number(resp.expires_in) || 3500);
           resolve(resp.access_token);
         }
       },
@@ -94,7 +119,7 @@ export function requestGoogleAccessToken(
         reject(new Error(err.message || err.type || 'Popup login Google ditutup atau diblokir.'));
       },
     });
-    tokenClient.requestAccessToken({ prompt: promptMode });
+    tokenClient.requestAccessToken({ prompt: promptMode, hint: loginHint });
   });
 }
 
@@ -187,7 +212,9 @@ export async function uploadSyncDataToDrive(
   );
   if (res.status === 401) throw new Error('TOKEN_EXPIRED');
   if (!res.ok) {
-    throw new Error(await extractGoogleError(res, 'Gagal membuat file sinkronisasi baru di Google Drive'));
+    throw new Error(
+      await extractGoogleError(res, 'Gagal membuat file sinkronisasi baru di Google Drive')
+    );
   }
   const created = await res.json();
   return created.id;
