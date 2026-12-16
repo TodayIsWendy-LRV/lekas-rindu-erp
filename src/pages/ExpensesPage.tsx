@@ -13,6 +13,10 @@ import {
   Download,
   FileText,
   Users,
+  Lock,
+  ShieldAlert,
+  Shuffle,
+  MessageCircle,
   X,
 } from 'lucide-react';
 import type {
@@ -29,6 +33,7 @@ import {
   generateId,
   getStatusBadgeClass,
   getTodayISO,
+  normalizePhoneWA,
 } from '../utils/formatters';
 
 interface ExpensesPageProps {
@@ -78,6 +83,10 @@ const SESSION_OPTIONS = [
   'Family',
   'Isi Manual',
 ];
+
+function generateRandomPin(): string {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
 
 function compressReceiptImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -146,6 +155,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     email: '',
     accountInfo: '',
     standardRate: 1000000,
+    portalPin: '',
+    requireGoogleAuth: false,
   });
 
   const [feeModal, setFeeModal] = useState(false);
@@ -206,6 +217,8 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         email: f.email || '',
         accountInfo: f.accountInfo,
         standardRate: f.standardRate,
+        portalPin: f.portalPin || '',
+        requireGoogleAuth: Boolean(f.requireGoogleAuth),
       });
     } else {
       setEditingCrew(null);
@@ -213,8 +226,11 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         name: '',
         role: 'Second Photographer',
         whatsapp: '',
+        email: '',
         accountInfo: '',
         standardRate: 1000000,
+        portalPin: generateRandomPin(),
+        requireGoogleAuth: false,
       });
     }
     setCrewModal(true);
@@ -270,15 +286,40 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     setExpModal(true);
   };
 
-  const handleCopyCrewPortal = async (crewId: string) => {
+  const getCrewPortalUrl = (crewId: string) => {
     const wsPart =
       workspaceId && workspaceId !== 'lekas-rindu-main'
         ? `&ws=${encodeURIComponent(workspaceId)}`
         : '';
-    const url = `${window.location.origin}/?crew=${encodeURIComponent(crewId)}${wsPart}`;
-    await navigator.clipboard.writeText(url);
+    return `${window.location.origin}/?crew=${encodeURIComponent(crewId)}${wsPart}`;
+  };
+
+  const handleCopyCrewPortal = async (crewId: string) => {
+    await navigator.clipboard.writeText(getCrewPortalUrl(crewId));
     setCopiedCrewId(crewId);
     setTimeout(() => setCopiedCrewId(null), 2000);
+  };
+
+  const getCrewWhatsAppAccessUrl = (fr: Freelancer) => {
+    const num = normalizePhoneWA(fr.whatsapp);
+    const url = getCrewPortalUrl(fr.id);
+    const rules: string[] = [];
+    if (fr.requireGoogleAuth && fr.email) {
+      rules.push(`• *Login Akun Google:* ${fr.email}`);
+    }
+    if (fr.portalPin) {
+      rules.push(`• *PIN Akses Pribadi:* ${fr.portalPin}`);
+    }
+    const text =
+      `Halo *${fr.name}*,\n` +
+      `Berikut adalah link *Portal Jadwal & Slip Fee* pribadi kamu dari *LEKAS RINDU*:\n${url}\n\n` +
+      `${
+        rules.length > 0
+          ? `*Info Akses Keamanan (Jangan dibagikan ke orang lain):*\n${rules.join('\n')}\n\n`
+          : ''
+      }` +
+      `Silakan simpan link ini untuk cek jadwal liputan, rundown, gear, dan bukti transfer fee.`;
+    return `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
   };
 
   const selectedBookingForFee = useMemo(
@@ -286,7 +327,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
     [bookings, feeForm.bookingId]
   );
 
-  // Kru yang sudah bertugas atau tercatat fee-nya di acara terpilih
   const crewOnSelectedEvent = useMemo(() => {
     if (!feeForm.bookingId) return [];
     const items: { id: string; name: string; role: string; info: string }[] = [];
@@ -427,7 +467,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
             Pengeluaran &amp; Fee Freelance
           </h2>
           <p className="text-xs text-[#64748B]">
-            Terhubung langsung ke Profit Bersih Studio, Slip Invoice Freelance, &amp; Portal Jadwal Kru
+            Terhubung langsung ke Profit Bersih Studio, Slip Invoice Freelance, &amp; Portal Kru Terkunci
           </p>
         </div>
 
@@ -634,59 +674,99 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
               Database Kru Freelance Studio ({freelancers.length})
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {freelancers.map((fr) => (
-                <div
-                  key={fr.id}
-                  className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <p className="font-bold text-sm text-[#1E293B]">{fr.name}</p>
-                        <span className="text-[11px] font-semibold text-[#1B365D]">{fr.role}</span>
+              {freelancers.map((fr) => {
+                const hasGoogleLock = Boolean(fr.requireGoogleAuth && fr.email);
+                const hasPinLock = Boolean(fr.portalPin);
+                const isProtected = hasGoogleLock || hasPinLock;
+                return (
+                  <div
+                    key={fr.id}
+                    className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <p className="font-bold text-sm text-[#1E293B]">{fr.name}</p>
+                          <span className="text-[11px] font-semibold text-[#1B365D]">{fr.role}</span>
+                        </div>
+                        <div className="flex gap-1">
+                          <button
+                            onClick={() => openNewCrew(fr)}
+                            className="p-1 text-[#64748B] hover:text-[#1B365D]"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteFreelancer(fr.id)}
+                            className="p-1 text-rose-600 hover:text-rose-800"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex gap-1">
-                        <button
-                          onClick={() => openNewCrew(fr)}
-                          className="p-1 text-[#64748B] hover:text-[#1B365D]"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteFreelancer(fr.id)}
-                          className="p-1 text-rose-600 hover:text-rose-800"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <p className="text-xs text-[#475569] mt-2">{fr.accountInfo}</p>
+                      <p className="text-xs text-[#64748B]">WA: {fr.whatsapp}</p>
+                      {fr.email && <p className="text-xs text-[#1B365D]">Email: {fr.email}</p>}
+
+                      <div className="mt-2">
+                        {isProtected ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                            <Lock className="w-3 h-3" />
+                            <span>
+                              {hasGoogleLock && hasPinLock
+                                ? `Google + PIN: ${fr.portalPin}`
+                                : hasGoogleLock
+                                ? 'Terkunci Akun Google'
+                                : `PIN Portal: ${fr.portalPin}`}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                            <ShieldAlert className="w-3 h-3" />
+                            <span>Belum Terkunci (Edit untuk pasang PIN/Email)</span>
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <p className="text-xs text-[#475569] mt-2">{fr.accountInfo}</p>
-                    <p className="text-xs text-[#64748B]">WA: {fr.whatsapp}</p>{fr.email && <p className="text-xs text-[#1B365D]">Email: {fr.email}</p>}
+                    <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+                      <p className="text-xs font-extrabold text-[#1B365D] tabular-nums">
+                        Tarif Standar: {formatRupiah(fr.standardRate)}
+                      </p>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCrewPortal(fr.id)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-white border border-[#1B365D]/30 text-[#1B365D] hover:bg-[#1B365D] hover:text-white text-[11px] font-bold transition-colors"
+                        >
+                          {copiedCrewId === fr.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                              <span>Disalin!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="w-3.5 h-3.5" />
+                              <span>Salin Link Portal</span>
+                            </>
+                          )}
+                        </button>
+                        {fr.whatsapp && (
+                          <a
+                            href={getCrewWhatsAppAccessUrl(fr)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                            title="Kirim Link Portal & PIN ke WA Kru"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WA</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
-                    <p className="text-xs font-extrabold text-[#1B365D] tabular-nums">
-                      Tarif Standar: {formatRupiah(fr.standardRate)}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyCrewPortal(fr.id)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white border border-[#1B365D]/30 text-[#1B365D] hover:bg-[#1B365D] hover:text-white text-[11px] font-bold transition-colors"
-                    >
-                      {copiedCrewId === fr.id ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <span>Link Jadwal Kru Disalin!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="w-3.5 h-3.5" />
-                          <span>Salin Link Portal Jadwal Kru</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -782,22 +862,28 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       )}
 
       {crewModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] w-full max-w-md overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 bg-[#1B365D] text-white flex justify-between items-center">
-              <h3 className="font-bold text-sm">{editingCrew ? 'Edit Data Kru' : 'Tambah Kru Freelance'}</h3>
+              <h3 className="font-bold text-sm">
+                {editingCrew ? 'Edit Data & Keamanan Kru' : 'Tambah Kru Freelance'}
+              </h3>
               <button onClick={() => setCrewModal(false)}><X className="w-4 h-4" /></button>
             </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (crewForm.requireGoogleAuth && !(crewForm.email || '').includes('@')) {
+                  alert('Isi Email Google kru terlebih dahulu jika mengaktifkan Wajib Login Akun Google.');
+                  return;
+                }
                 onSaveFreelancer(
                   { id: editingCrew ? editingCrew.id : generateId('fr'), ...crewForm },
                   !editingCrew
                 );
                 setCrewModal(false);
               }}
-              className="p-5 space-y-3"
+              className="p-5 overflow-y-auto space-y-3"
             >
               <input
                 required
@@ -821,7 +907,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
               />
               <input
                 type="email"
-                placeholder="Email Google Kru (opsional — untuk undangan Google Calendar)"
+                placeholder="Email Google Kru (mis: yahya@gmail.com)"
                 value={crewForm.email || ''}
                 onChange={(e) => setCrewForm({ ...crewForm, email: e.target.value })}
                 className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
@@ -832,13 +918,63 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 onChange={(e) => setCrewForm({ ...crewForm, accountInfo: e.target.value })}
                 className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
               />
-              <input
-                type="number"
-                placeholder="Tarif Standar (Rp)"
-                value={crewForm.standardRate}
-                onChange={(e) => setCrewForm({ ...crewForm, standardRate: Number(e.target.value) || 0 })}
-                className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm tabular-nums"
-              />
+              <div>
+                <label className="block text-[11px] font-bold text-[#64748B] mb-1">
+                  Tarif Standar (Rp)
+                </label>
+                <input
+                  type="number"
+                  placeholder="Tarif Standar (Rp)"
+                  value={crewForm.standardRate}
+                  onChange={(e) => setCrewForm({ ...crewForm, standardRate: Number(e.target.value) || 0 })}
+                  className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+
+              {/* Keamanan Akses Portal Kru */}
+              <div className="p-3.5 rounded-xl bg-[#1B365D]/5 border border-[#1B365D]/20 space-y-2.5">
+                <p className="text-xs font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Kunci Keamanan Portal Khusus Kru</span>
+                </p>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                    PIN Akses Pribadi Kru (4–6 Digit)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      placeholder="Kosongkan jika tidak pakai PIN"
+                      value={crewForm.portalPin || ''}
+                      onChange={(e) => setCrewForm({ ...crewForm, portalPin: e.target.value })}
+                      className="flex-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold tracking-widest tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCrewForm({ ...crewForm, portalPin: generateRandomPin() })}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-[#E2E8F0] text-xs font-bold text-[#1B365D] hover:bg-slate-50"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Acak PIN</span>
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs font-semibold text-[#334155] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(crewForm.requireGoogleAuth)}
+                    onChange={(e) =>
+                      setCrewForm({ ...crewForm, requireGoogleAuth: e.target.checked })
+                    }
+                    className="rounded mt-0.5"
+                  />
+                  <span>
+                    Wajib verifikasi <strong>Akun Google</strong> (hanya email kru di atas yang bisa membuka portal)
+                  </span>
+                </label>
+              </div>
+
               <button className="w-full py-2.5 rounded-xl bg-[#1B365D] text-white text-xs font-bold">
                 Simpan Kru
               </button>
@@ -847,7 +983,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         </div>
       )}
 
-      {/* Modal Catat Fee Freelance Event */}
       {feeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
@@ -920,7 +1055,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 </select>
               </div>
 
-              {/* Daftar Kru yang Bertugas di Acara Ini */}
               {feeForm.bookingId && (
                 <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
                   <p className="text-[11px] font-extrabold text-[#1B365D] flex items-center gap-1.5">
@@ -949,7 +1083,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 </div>
               )}
 
-              {/* Pilihan Acara: Wedding, Akad, Resepsi, & Isi Manual */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-[#334155]">
                   Jenis Acara / Sesi Tugas
@@ -1042,7 +1175,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                 </label>
               )}
 
-              {/* Upload Bukti Pembayaran Fee (Opsional) */}
               <div className="p-3 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
                 <input
                   ref={feeModalReceiptRef}
@@ -1104,7 +1236,6 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
         </div>
       )}
 
-      {/* Modal Pratinjau Bukti Transfer Fee */}
       {previewFeeReceipt && previewFeeReceipt.receiptDataUrl && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
           <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-lg overflow-hidden">

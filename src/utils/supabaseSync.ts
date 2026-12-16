@@ -7,10 +7,9 @@ import type {
   Client,
   ClientPaymentSubmission,
   ClientPortalSnapshot,
+  CrewPortalSnapshot,
   EventCategory,
-  FreelanceFee,
   Freelancer,
-  GearItem,
   LeadSource,
   PackageItem,
   StudioSettings,
@@ -26,6 +25,8 @@ import {
 } from './formatters';
 import { buildPortalSnapshot } from './portalHelper';
 import { escapeHtml, sendTelegramNotification } from './telegramNotify';
+import { sha256Hex } from './cryptoHelper';
+import { getSavedGoogleClientId } from './googleSync';
 
 export interface SupabaseConfig {
   url: string;
@@ -117,6 +118,62 @@ export async function fetchWorkspaceData(
   };
 }
 
+async function buildIsolatedCrewSnapshot(
+  fr: Freelancer,
+  appData: AppData
+): Promise<CrewPortalSnapshot> {
+  const schedules = (appData.bookings || [])
+    .filter((b) => (b.crewIds || []).includes(fr.id))
+    .map((b) => ({
+      ...b,
+      clientSignatureDataUrl: undefined,
+      referralCommission: undefined,
+      referralPaid: undefined,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const scheduleIds = new Set(schedules.map((s) => s.id));
+  const fees = (appData.freelanceFees || [])
+    .filter((fee) => fee.freelancerId === fr.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const gears = (appData.gears || []).filter(
+    (g) => g.assignedBookingId && scheduleIds.has(g.assignedBookingId)
+  );
+
+  const pinHash = fr.portalPin ? await sha256Hex(fr.portalPin) : undefined;
+  const emailNorm = (fr.email || '').trim().toLowerCase();
+  const allowedEmailHash = emailNorm ? await sha256Hex(emailNorm) : undefined;
+  const requireGoogleAuth = Boolean(fr.requireGoogleAuth && allowedEmailHash);
+
+  const st = appData.studioSettings || DEFAULT_APP_DATA.studioSettings;
+
+  return {
+    studioSettings: {
+      name: st.name,
+      tagline: st.tagline,
+      address: st.address,
+      whatsapp: st.whatsapp,
+      signatureDataUrl: st.signatureDataUrl,
+    },
+    freelancer: {
+      id: fr.id,
+      name: fr.name,
+      role: fr.role,
+      accountInfo: fr.accountInfo,
+    },
+    schedules,
+    fees,
+    gears,
+    security: {
+      requireGoogleAuth,
+      allowedEmailHash,
+      pinHash,
+      googleClientId: getSavedGoogleClientId(),
+    },
+  };
+}
+
 export async function pushWorkspaceData(
   client: SupabaseClient,
   workspaceId: string,
@@ -131,6 +188,13 @@ export async function pushWorkspaceData(
   });
   if (error) throw new Error(error.message);
 
+  const portalRows: {
+    id: string;
+    workspace_id: string;
+    snapshot: ClientPortalSnapshot | CrewPortalSnapshot;
+    updated_at: string;
+  }[] = [];
+
   if (appData.bookings.length > 0) {
     const { data: existingPortals } = await client
       .from('client_portals')
@@ -139,24 +203,38 @@ export async function pushWorkspaceData(
 
     const pendingByBooking: Record<string, ClientPaymentSubmission[]> = {};
     (existingPortals || []).forEach((row) => {
+      if (String(row.id).startsWith('crew-')) return;
       const snap = row.snapshot as ClientPortalSnapshot | undefined;
       if (snap?.pendingConfirmations && snap.pendingConfirmations.length > 0) {
         pendingByBooking[row.id] = snap.pendingConfirmations;
       }
     });
 
-    const portalRows = appData.bookings.map((b) => {
+    appData.bookings.forEach((b) => {
       const snap = buildPortalSnapshot(b, appData.billingDocs, appData.studioSettings);
       if (pendingByBooking[b.id]) {
         snap.pendingConfirmations = pendingByBooking[b.id];
       }
-      return {
+      portalRows.push({
         id: b.id,
         workspace_id: workspaceId,
         snapshot: snap,
         updated_at: new Date().toISOString(),
-      };
+      });
     });
+  }
+
+  for (const fr of appData.freelancers || []) {
+    const crewSnap = await buildIsolatedCrewSnapshot(fr, appData);
+    portalRows.push({
+      id: `crew-${fr.id}`,
+      workspace_id: workspaceId,
+      snapshot: crewSnap,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  if (portalRows.length > 0) {
     await client.from('client_portals').upsert(portalRows);
   }
 }
@@ -249,6 +327,7 @@ export async function fetchPendingPortalConfirmations(
   if (error || !data) return [];
   const all: ClientPaymentSubmission[] = [];
   data.forEach((row) => {
+    if (String(row.id).startsWith('crew-')) return;
     const snap = row.snapshot as ClientPortalSnapshot | undefined;
     if (snap?.pendingConfirmations && snap.pendingConfirmations.length > 0) {
       snap.pendingConfirmations.forEach((sub) => {
@@ -581,50 +660,29 @@ export async function submitPublicBookingOrder(input: PublicBookingOrderInput): 
 export async function fetchCrewPortalData(
   freelancerId: string,
   workspaceId: string
-): Promise<{
-  studioSettings: StudioSettings;
-  freelancer: Freelancer | null;
-  schedules: Booking[];
-  fees: FreelanceFee[];
-  gears: GearItem[];
-}> {
+): Promise<CrewPortalSnapshot | null> {
   const cfg = getSavedSupabaseConfig();
-  if (!cfg.url || !cfg.anonKey) {
-    return {
-      studioSettings: DEFAULT_APP_DATA.studioSettings,
-      freelancer: null,
-      schedules: [],
-      fees: [],
-      gears: [],
-    };
-  }
+  if (!cfg.url || !cfg.anonKey) return null;
   const client = createSupabaseClientSafe(cfg.url, cfg.anonKey);
-  const ws = await fetchWorkspaceData(client, workspaceId);
-  if (!ws?.data) {
-    return {
-      studioSettings: DEFAULT_APP_DATA.studioSettings,
-      freelancer: null,
-      schedules: [],
-      fees: [],
-      gears: [],
-    };
-  }
-  const appData = ws.data;
-  const freelancer = (appData.freelancers || []).find((f) => f.id === freelancerId) || null;
-  const schedules = (appData.bookings || [])
-    .filter((b) => (b.crewIds || []).includes(freelancerId))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const fees = (appData.freelanceFees || [])
-    .filter((fee) => fee.freelancerId === freelancerId)
-    .sort((a, b) => b.date.localeCompare(a.date));
 
-  return {
-    studioSettings: appData.studioSettings || DEFAULT_APP_DATA.studioSettings,
-    freelancer,
-    schedules,
-    fees,
-    gears: appData.gears || [],
-  };
+  // Utamakan snapshot terisolasi per kru di client_portals
+  const { data: portalRow } = await client
+    .from('client_portals')
+    .select('snapshot')
+    .eq('id', `crew-${freelancerId}`)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
+  if (portalRow?.snapshot) {
+    return portalRow.snapshot as CrewPortalSnapshot;
+  }
+
+  // Fallback jika admin baru mengupdate kode dan belum menyimpan ulang
+  const ws = await fetchWorkspaceData(client, workspaceId);
+  if (!ws?.data) return null;
+  const fr = (ws.data.freelancers || []).find((f) => f.id === freelancerId);
+  if (!fr) return null;
+  return buildIsolatedCrewSnapshot(fr, ws.data);
 }
 
 export function subscribeWorkspaceRealtime(

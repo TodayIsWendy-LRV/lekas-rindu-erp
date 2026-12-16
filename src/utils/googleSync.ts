@@ -49,6 +49,8 @@ const TOKEN_STORAGE_KEY = 'lekas_rindu_google_token';
 const TOKEN_EXP_KEY = 'lekas_rindu_google_token_exp';
 const SCOPES =
   'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
+const IDENTITY_ONLY_SCOPES =
+  'https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
 
 async function extractGoogleError(res: Response, fallback: string): Promise<string> {
   try {
@@ -121,6 +123,36 @@ export function requestGoogleAccessToken(
       },
     });
     tokenClient.requestAccessToken({ prompt: promptMode, hint: loginHint });
+  });
+}
+
+export function requestGoogleEmailIdentity(clientId: string): Promise<GoogleUser> {
+  return new Promise((resolve, reject) => {
+    if (!window.google?.accounts?.oauth2) {
+      reject(new Error('Script login Google belum termuat. Refresh halaman dan coba lagi.'));
+      return;
+    }
+    const tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: IDENTITY_ONLY_SCOPES,
+      prompt: 'select_account',
+      callback: async (resp) => {
+        if (resp.error || !resp.access_token) {
+          reject(new Error(resp.error_description || resp.error || 'Login Google dibatalkan.'));
+          return;
+        }
+        try {
+          const user = await fetchGoogleUserInfo(resp.access_token);
+          resolve(user);
+        } catch (err) {
+          reject(err);
+        }
+      },
+      error_callback: (err) => {
+        reject(new Error(err.message || err.type || 'Popup login Google diblokir.'));
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
   });
 }
 

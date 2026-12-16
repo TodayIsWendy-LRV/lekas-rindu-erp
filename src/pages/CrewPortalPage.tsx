@@ -16,10 +16,14 @@ import {
   Eye,
   Download,
   CalendarPlus,
+  Lock,
+  ShieldCheck,
+  KeyRound,
+  AlertCircle,
+  LogOut,
   X,
 } from 'lucide-react';
-import type { Booking, FreelanceFee, Freelancer, GearItem, StudioSettings } from '../types';
-import { DEFAULT_APP_DATA } from '../data/mockData';
+import type { CrewPortalSnapshot, FreelanceFee, Freelancer } from '../types';
 import {
   formatDateID,
   formatRupiah,
@@ -29,6 +33,8 @@ import {
 } from '../utils/formatters';
 import { fetchCrewPortalData } from '../utils/supabaseSync';
 import { buildGoogleCalendarTemplateUrl, downloadBookingsICS } from '../utils/calendarExport';
+import { sha256Hex } from '../utils/cryptoHelper';
+import { getSavedGoogleClientId, requestGoogleEmailIdentity } from '../utils/googleSync';
 import { FreelanceSlipModal } from '../components/FreelanceSlipModal';
 
 interface CrewPortalPageProps {
@@ -36,18 +42,34 @@ interface CrewPortalPageProps {
   workspaceId: string | null;
 }
 
+interface CrewAuthState {
+  googleOk: boolean;
+  pinOk: boolean;
+  verifiedEmail?: string;
+}
+
 export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   freelancerId,
   workspaceId,
 }) => {
   const ws = workspaceId || 'lekas-rindu-main';
+  const authStorageKey = `lekas_rindu_crew_auth_${ws}_${freelancerId}`;
+
   const [loading, setLoading] = useState(true);
-  const [studio, setStudio] = useState<StudioSettings>(DEFAULT_APP_DATA.studioSettings);
-  const [freelancer, setFreelancer] = useState<Freelancer | null>(null);
-  const [schedules, setSchedules] = useState<Booking[]>([]);
-  const [fees, setFees] = useState<FreelanceFee[]>([]);
-  const [gears, setGears] = useState<GearItem[]>([]);
+  const [snapshot, setSnapshot] = useState<CrewPortalSnapshot | null>(null);
   const [logoError, setLogoError] = useState(false);
+
+  const [authState, setAuthState] = useState<CrewAuthState>(() => {
+    try {
+      const raw = sessionStorage.getItem(authStorageKey);
+      return raw ? JSON.parse(raw) : { googleOk: false, pinOk: false };
+    } catch {
+      return { googleOk: false, pinOk: false };
+    }
+  });
+  const [pinInput, setPinInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [verifyingGoogle, setVerifyingGoogle] = useState(false);
 
   const [slipFee, setSlipFee] = useState<FreelanceFee | null>(null);
   const [receiptModalFee, setReceiptModalFee] = useState<FreelanceFee | null>(null);
@@ -55,11 +77,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   useEffect(() => {
     fetchCrewPortalData(freelancerId, ws)
       .then((res) => {
-        setStudio(res.studioSettings);
-        setFreelancer(res.freelancer);
-        setSchedules(res.schedules);
-        setFees(res.fees);
-        setGears(res.gears);
+        setSnapshot(res);
       })
       .finally(() => setLoading(false));
   }, [freelancerId, ws]);
@@ -67,6 +85,8 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
   const todayISO = getTodayISO();
 
   const stats = useMemo(() => {
+    const schedules = snapshot?.schedules || [];
+    const fees = snapshot?.fees || [];
     const upcomingCount = schedules.filter((s) => s.date >= todayISO).length;
     const unpaidFee = fees
       .filter((f) => f.status === 'Belum Dibayar')
@@ -75,7 +95,7 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
       .filter((f) => f.status === 'Sudah Transfer')
       .reduce((s, f) => s + f.amount, 0);
     return { upcomingCount, unpaidFee, paidFee };
-  }, [schedules, fees, todayISO]);
+  }, [snapshot, todayISO]);
 
   if (loading) {
     return (
@@ -84,13 +104,13 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
           <div className="w-10 h-10 rounded-xl bg-[#1B365D] text-white flex items-center justify-center mx-auto animate-pulse">
             <Camera className="w-5 h-5" />
           </div>
-          <p className="text-sm font-bold text-[#1B365D]">Memuat Jadwal Kru Freelance...</p>
+          <p className="text-sm font-bold text-[#1B365D]">Memuat Portal Kru Freelance...</p>
         </div>
       </div>
     );
   }
 
-  if (!freelancer) {
+  if (!snapshot) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="bg-white rounded-2xl border border-[#E2E8F0] p-8 max-w-md text-center shadow-sm space-y-3">
@@ -106,7 +126,158 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
     );
   }
 
+  const { studioSettings: studio, freelancer, schedules, fees, gears, security } = snapshot;
+  const needsGoogle = Boolean(security.requireGoogleAuth && security.allowedEmailHash);
+  const needsPin = Boolean(security.pinHash);
+  const isUnlocked = (!needsGoogle || authState.googleOk) && (!needsPin || authState.pinOk);
+
+  const saveAuth = (next: CrewAuthState) => {
+    setAuthState(next);
+    sessionStorage.setItem(authStorageKey, JSON.stringify(next));
+  };
+
+  const handlePinVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const hashed = await sha256Hex(pinInput);
+    if (hashed === security.pinHash) {
+      saveAuth({ ...authState, pinOk: true });
+      setPinInput('');
+    } else {
+      setAuthError('PIN akses kru salah. Periksa kembali PIN dari Admin LEKAS RINDU.');
+    }
+  };
+
+  const handleGoogleVerify = async () => {
+    const clientId = security.googleClientId || getSavedGoogleClientId();
+    if (!clientId) {
+      setAuthError('Google Client ID belum terkonfigurasi.');
+      return;
+    }
+    try {
+      setAuthError(null);
+      setVerifyingGoogle(true);
+      const user = await requestGoogleEmailIdentity(clientId);
+      const emailHash = await sha256Hex(user.email.trim().toLowerCase());
+      if (emailHash === security.allowedEmailHash) {
+        saveAuth({ ...authState, googleOk: true, verifiedEmail: user.email });
+      } else {
+        setAuthError(
+          `Akses ditolak: Akun Google "${user.email}" tidak terdaftar untuk membuka portal milik ${freelancer.name}.`
+        );
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Verifikasi akun Google gagal.');
+    } finally {
+      setVerifyingGoogle(false);
+    }
+  };
+
+  const handleLockPortal = () => {
+    sessionStorage.removeItem(authStorageKey);
+    setAuthState({ googleOk: false, pinOk: false });
+  };
+
+  if (!isUnlocked) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-md overflow-hidden">
+          <div className="px-6 py-6 bg-[#1B365D] text-white text-center space-y-2">
+            <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6 text-white" />
+            </div>
+            <p className="text-[11px] font-semibold text-slate-200 uppercase tracking-wider">
+              Portal Terkunci — {studio.name}
+            </p>
+            <h1 className="text-xl font-extrabold">{freelancer.name}</h1>
+            <p className="text-xs text-slate-200">
+              Hanya akun {freelancer.name} ({freelancer.role}) yang dapat membuka jadwal &amp; slip fee ini.
+            </p>
+          </div>
+
+          <div className="p-6 space-y-5">
+            {authError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            {needsGoogle && (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-[#334155]">
+                  1. Verifikasi Akun Google Terdaftar
+                </p>
+                {authState.googleOk ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Akun Google Terverifikasi ({authState.verifiedEmail})</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleGoogleVerify}
+                    disabled={verifyingGoogle}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#1B365D] hover:bg-[#132744] text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      {verifyingGoogle ? 'Memeriksa Akun...' : 'Masuk dengan Akun Google Saya'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {needsPin && (
+              <form onSubmit={handlePinVerify} className="space-y-3">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-[#334155]">
+                  <KeyRound className="w-4 h-4 text-[#1B365D]" />
+                  <span>
+                    {needsGoogle ? '2. Masukkan PIN Akses Kru' : 'Masukkan PIN Akses Kru'}
+                  </span>
+                </label>
+                {authState.pinOk ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>PIN Terverifikasi</span>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      required
+                      placeholder="••••••"
+                      value={pinInput}
+                      onChange={(e) => setPinInput(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2E8F0] px-4 py-3 text-center text-lg font-extrabold tracking-[0.4em] focus:outline-none focus:border-[#1B365D]"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-3 rounded-xl bg-[#1B365D] hover:bg-[#132744] text-white text-xs font-bold shadow-sm"
+                    >
+                      Buka Portal Jadwal Saya
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const waStudio = normalizePhoneWA(studio.whatsapp);
+  const fullFreelancerObj: Freelancer = {
+    id: freelancer.id,
+    name: freelancer.name,
+    role: freelancer.role,
+    accountInfo: freelancer.accountInfo,
+    whatsapp: '',
+    standardRate: 0,
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
@@ -137,19 +308,31 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
                   </p>
                 </div>
               </div>
-              {waStudio && (
-                <a
-                  href={`https://wa.me/${waStudio}?text=${encodeURIComponent(
-                    `Halo Admin ${studio.name}, saya ${freelancer.name} (${freelancer.role}) ingin koordinasi jadwal liputan.`
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Koordinasi WA Studio</span>
-                </a>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {waStudio && (
+                  <a
+                    href={`https://wa.me/${waStudio}?text=${encodeURIComponent(
+                      `Halo Admin ${studio.name}, saya ${freelancer.name} (${freelancer.role}) ingin koordinasi jadwal liputan.`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Koordinasi WA Studio</span>
+                  </a>
+                )}
+                {(needsGoogle || needsPin) && (
+                  <button
+                    type="button"
+                    onClick={handleLockPortal}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Kunci</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -426,8 +609,16 @@ export const CrewPortalPage: React.FC<CrewPortalPageProps> = ({
 
       <FreelanceSlipModal
         fee={slipFee}
-        freelancer={freelancer}
-        studio={studio}
+        freelancer={fullFreelancerObj}
+        studio={{
+          ...studio,
+          email: '',
+          instagram: '',
+          bankName: '',
+          bankAccountNumber: '',
+          bankAccountHolder: '',
+          termsAndConditions: '',
+        }}
         onClose={() => setSlipFee(null)}
       />
 

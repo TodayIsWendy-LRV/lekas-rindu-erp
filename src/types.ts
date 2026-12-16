@@ -192,6 +192,8 @@ export interface Freelancer {
   email?: string;
   accountInfo: string;
   standardRate: number;
+  portalPin?: string;
+  requireGoogleAuth?: boolean;
 }
 
 export interface FreelanceFee {
@@ -328,4 +330,29 @@ export interface ClientPortalSnapshot {
   familyShotList?: FamilyShotItem[];
   clientSignatureDataUrl?: string;
   signedAt?: string;
+}
+
+export interface CrewPortalSnapshot {
+  studioSettings: {
+    name: string;
+    tagline: string;
+    address: string;
+    whatsapp: string;
+    signatureDataUrl: string;
+  };
+  freelancer: {
+    id: string;
+    name: string;
+    role: Freelancer['role'];
+    accountInfo: string;
+  };
+  schedules: Booking[];
+  fees: FreelanceFee[];
+  gears: GearItem[];
+  security: {
+    requireGoogleAuth: boolean;
+    allowedEmailHash?: string;
+    pinHash?: string;
+    googleClientId?: string;
+  };
 }
