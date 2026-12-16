@@ -189,7 +189,7 @@ export const ClientsProgressPage: React.FC<ClientsProgressPageProps> = ({
                 subTab === 'crm' ? 'bg-[#1B365D] text-white' : 'text-[#64748B]'
               }`}
             >
-              Database Client CRM
+              Database Client
             </button>
           </div>
           {subTab === 'crm' && (
